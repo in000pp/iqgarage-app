@@ -1,0 +1,228 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IQgarage - Sistem Manajemen Servis Bengkel</title>
+  <meta name="description" content="Cek status servis motor Anda atau lakukan booking servis online di IQgarage." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="tracking-body">
+  <div class="tracking-bg" aria-hidden="true"></div>
+  <div class="tracking-shell">
+    <header class="tracking-hero">
+      <span class="brand-logo">IQ</span>
+      <h1>IQgarage Customer Portal</h1>
+      <p>Cek progres servis kendaraan Anda atau booking jadwal kedatangan langsung dari sini.</p>
+    </header>
+
+    <!-- ================= PORTAL TABS ================= -->
+    <div class="portal-tabs" role="tablist" aria-label="Menu pelanggan">
+      <button type="button" class="portal-tab active" data-tab="track" role="tab" aria-selected="true">
+        Cek Status Servis
+      </button>
+      <button type="button" class="portal-tab" data-tab="booking" role="tab" aria-selected="false">
+        Booking Servis Online
+      </button>
+    </div>
+
+    <!-- ================= TAB 1: TRACKING ================= -->
+    <div class="portal-panel" id="tab-track">
+      <section class="track-card">
+        <form id="track-form" class="track-search" autocomplete="off">
+          <div class="search-box">
+            <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+                 stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+              <circle cx="11" cy="11" r="7"></circle>
+              <line x1="21" y1="21" x2="16.5" y2="16.5"></line>
+            </svg>
+            <input class="input" id="track-input" type="text"
+                   placeholder="Contoh: BKL-1042 atau B 1234 XYZ" maxlength="40" required />
+          </div>
+          <button class="btn btn-accent" type="submit" id="track-submit">Cek Status</button>
+        </form>
+
+        <div class="quick-hint">
+          <span>Coba contoh cepat:</span>
+          <button type="button" class="example-chip" data-keyword="BKL-1042">BKL-1042</button>
+          <button type="button" class="example-chip" data-keyword="BKL-2871">BKL-2871</button>
+          <button type="button" class="example-chip" data-keyword="B 9876 QWE">B 9876 QWE</button>
+        </div>
+      </section>
+
+      <section class="track-card track-error hidden" id="track-error">
+        <span class="emoji" aria-hidden="true">!</span>
+        <h3 id="track-error-title">Data tidak ditemukan</h3>
+        <p id="track-error-text">Periksa kembali kode tracking atau plat nomor Anda, lalu coba lagi.</p>
+      </section>
+
+      <section class="track-card track-result hidden" id="track-result">
+        <div class="result-head">
+          <div>
+            <div class="result-code-label">Kode Tracking</div>
+            <div class="result-code" id="result-code">-</div>
+          </div>
+          <div class="result-meta">
+            <span class="badge" id="result-status">-</span>
+            <strong id="result-date" style="margin-top:0.45rem;">-</strong>
+            <span>Waktu masuk</span>
+          </div>
+        </div>
+
+        <div class="stepper" id="stepper">
+          <div class="stepper-line"><div class="stepper-progress" id="stepper-progress"></div></div>
+          <div class="step" data-step="1">
+            <div class="step-dot">1</div>
+            <div class="step-label">Antre</div>
+          </div>
+          <div class="step" data-step="2">
+            <div class="step-dot">2</div>
+            <div class="step-label">Dikerjakan</div>
+          </div>
+          <div class="step" data-step="3">
+            <div class="step-dot">3</div>
+            <div class="step-label">Selesai</div>
+          </div>
+        </div>
+
+        <div class="detail-grid">
+          <div class="detail-item">
+            <div class="label">Nama Pelanggan</div>
+            <div class="value" id="result-nama">-</div>
+          </div>
+          <div class="detail-item">
+            <div class="label">Plat Nomor</div>
+            <div class="value" id="result-plat">-</div>
+          </div>
+          <div class="detail-item">
+            <div class="label">Tipe Motor</div>
+            <div class="value" id="result-motor">-</div>
+          </div>
+          <div class="detail-item">
+            <div class="label">KM Masuk</div>
+            <div class="value" id="result-km">-</div>
+          </div>
+        </div>
+
+        <div class="recommend-banner">
+          <span class="icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"></path>
+            </svg>
+          </span>
+          <div class="text">
+            Rekomendasi servis berikutnya pada <strong id="result-next-km">-</strong>
+            <div style="font-size:0.78rem;opacity:0.8;">(interval servis 2.000 km dari KM masuk)</div>
+          </div>
+        </div>
+
+        <div class="track-section-title">Rincian Jasa &amp; Sparepart</div>
+        <div class="track-items" id="result-items"></div>
+
+        <div class="total-bill">
+          <span class="label">Total Tagihan</span>
+          <span class="amount" id="result-total">Rp 0</span>
+        </div>
+
+        <div class="track-actions">
+          <button type="button" class="btn btn-ghost" id="reset-track">Cek Kendaraan Lain</button>
+        </div>
+      </section>
+    </div>
+
+    <!-- ================= TAB 2: BOOKING ================= -->
+    <div class="portal-panel hidden" id="tab-booking">
+      <section class="track-card booking-card">
+        <div class="booking-head">
+          <h2>Booking Servis Online</h2>
+          <p>Pilih jadwal kedatangan serta paket oli atau ban dari stok, lalu tunjukkan kode tracking saat tiba di bengkel.</p>
+        </div>
+
+        <form id="booking-form" class="form-grid" autocomplete="off">
+          <div class="field">
+            <label for="booking-name">Nama Pelanggan <span class="req">*</span></label>
+            <input class="input" id="booking-name" type="text" placeholder="Budi Santoso" maxlength="100" required />
+          </div>
+
+          <div class="field">
+            <label for="booking-plate">Plat Nomor <span class="req">*</span></label>
+            <input class="input plat" id="booking-plate" type="text" placeholder="B 1234 XYZ" maxlength="20" required />
+          </div>
+
+          <div class="field">
+            <label for="booking-motor">Tipe Motor <span class="req">*</span></label>
+            <input class="input" id="booking-motor" type="text" placeholder="Honda Vario 125" maxlength="100" required />
+          </div>
+
+          <div class="field">
+            <label for="booking-date">Jadwal Kedatangan <span class="req">*</span></label>
+            <input class="input" id="booking-date" type="datetime-local" required />
+          </div>
+
+          <div class="field">
+            <label for="booking-oil">Pilih Paket Oli (Opsional)</label>
+            <select class="select" id="booking-oil">
+              <option value="">Tanpa paket oli</option>
+            </select>
+          </div>
+
+          <div class="field">
+            <label for="booking-tire">Pilih Ban dari Stok (Opsional)</label>
+            <select class="select" id="booking-tire">
+              <option value="">Tanpa ban</option>
+            </select>
+          </div>
+
+          <div class="field full">
+            <label for="booking-complaint">Keluhan / Permintaan Servis</label>
+            <textarea class="textarea" id="booking-complaint" maxlength="1000"
+                      placeholder="Contoh: servis rutin, ganti oli, cek rem depan..."></textarea>
+          </div>
+
+          <div class="form-actions">
+            <button class="btn btn-accent" type="submit" id="booking-submit">Kirim Booking</button>
+          </div>
+        </form>
+
+        <div class="booking-error hidden" id="booking-error"></div>
+
+        <div class="booking-success hidden" id="booking-success">
+          <div class="booking-success-head">
+            <div>
+              <h3>Booking Berhasil Dibuat</h3>
+              <p>Tunjukkan kode tracking berikut saat Anda tiba di bengkel.</p>
+            </div>
+          </div>
+
+          <div class="booking-code-box">
+            <span>Kode Tracking</span>
+            <strong id="booking-code">-</strong>
+          </div>
+
+          <div class="booking-summary">
+            <div><span>Nama Pelanggan</span><strong id="success-name">-</strong></div>
+            <div><span>Paket Oli</span><strong id="success-oil">-</strong></div>
+            <div><span>Ban</span><strong id="success-tire">-</strong></div>
+            <div><span>Jadwal Kedatangan</span><strong id="success-date">-</strong></div>
+            <div><span>Estimasi Biaya</span><strong id="success-total">Rp 0</strong></div>
+          </div>
+
+          <div class="booking-actions">
+            <button type="button" class="btn btn-ghost" id="booking-again">Booking Lagi</button>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <p class="footer-note">IQgarage &mdash; Sistem Tracking &amp; Manajemen Servis Bengkel Motor</p>
+  </div>
+
+  <script src="tracking.js"></script>
+</body>
+</html>

@@ -1,0 +1,94 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IQgarage - Sistem Manajemen Servis Bengkel</title>
+  <meta name="description" content="Masuk ke Dashboard Admin IQgarage." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body class="login-body">
+  <main class="login-shell">
+    <div class="login-card">
+      <div class="login-brand">
+        <span class="brand-logo">IQ</span>
+        <h1 class="login-title">IQgarage</h1>
+        <p class="login-subtitle">Masuk ke Dashboard Admin</p>
+      </div>
+
+      <form id="login-form" class="login-form" autocomplete="off">
+        <div class="field">
+          <label for="username">Username</label>
+          <input class="input" id="username" name="username" type="text"
+                 placeholder="admin" required />
+        </div>
+
+        <div class="field">
+          <label for="password">Password</label>
+          <input class="input" id="password" name="password" type="password"
+                 placeholder="••••••••" required />
+        </div>
+
+        <button class="btn btn-primary btn-block" type="submit" id="login-submit">
+          Masuk ke Dashboard
+        </button>
+
+        <p class="login-error hidden" id="login-error" role="alert"></p>
+      </form>
+    </div>
+  </main>
+
+  <script>
+    (function () {
+      if (localStorage.getItem('adminLoggedIn') === 'true') {
+        window.location.replace('index.html');
+        return;
+      }
+
+      const form = document.getElementById('login-form');
+      const submitBtn = document.getElementById('login-submit');
+      const errorEl = document.getElementById('login-error');
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        errorEl.classList.add('hidden');
+        errorEl.textContent = '';
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Memproses...';
+
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+
+        try {
+          const response = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ username, password }),
+          });
+          const data = await response.json().catch(() => null);
+
+          if (response.ok && data && data.success) {
+            localStorage.setItem('adminLoggedIn', 'true');
+            window.location.href = 'index.html';
+            return;
+          }
+
+          errorEl.textContent = (data && data.message) || 'Username atau password salah';
+          errorEl.classList.remove('hidden');
+        } catch (err) {
+          errorEl.textContent = 'Gagal terhubung ke server. Coba lagi.';
+          errorEl.classList.remove('hidden');
+        } finally {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Masuk ke Dashboard';
+        }
+      });
+    })();
+  </script>
+</body>
+</html>

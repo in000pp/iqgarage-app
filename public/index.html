@@ -1,0 +1,322 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IQgarage - Sistem Manajemen Servis Bengkel</title>
+  <meta name="description" content="Dashboard admin IQgarage untuk mengelola order servis bengkel motor." />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap"
+    rel="stylesheet" />
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <header class="navbar">
+    <div class="navbar-inner">
+      <a class="brand" href="index.html">
+        <span class="brand-logo">IQ</span>
+        <span>
+          <span class="brand-title">IQgarage</span>
+          <span class="brand-subtitle">Admin Bengkel</span>
+        </span>
+      </a>
+      <nav class="nav-links">
+        <a class="nav-link primary" href="tracking.html" target="_blank" rel="noopener">
+          Halaman Cek Status Pelanggan
+        </a>
+        <button type="button" class="nav-link" id="logout-btn">Keluar</button>
+      </nav>
+    </div>
+  </header>
+
+  <!-- ================= TOP UTILITY BAR ================= -->
+  <div class="utility-bar">
+    <div class="utility-inner">
+      <span class="utility-cashier">Kasir: Admin Utama (Shift Sore)</span>
+      <div class="utility-right">
+        <span class="utility-clock" id="utility-clock">-</span>
+        <button type="button" class="btn btn-ghost btn-sm" id="print-summary">Cetak Ringkasan</button>
+      </div>
+    </div>
+  </div>
+
+  <main class="container">
+    <div class="page-head">
+      <h1>Dashboard Admin Bengkel</h1>
+      <p>Kelola pendaftaran servis, pantau status pengerjaan, dan atur rincian biaya pelanggan.</p>
+    </div>
+
+    <!-- ================= STATISTICS ================= -->
+    <section class="stats-grid" aria-label="Ringkasan statistik">
+      <article class="stat-card antre">
+        <div class="stat-top">
+          <span class="stat-label">Total Antre</span>
+          <span class="stat-icon" aria-hidden="true">A</span>
+        </div>
+        <div class="stat-value" id="stat-antre">0</div>
+      </article>
+      <article class="stat-card kerja">
+        <div class="stat-top">
+          <span class="stat-label">Sedang Dikerjakan</span>
+          <span class="stat-icon" aria-hidden="true">D</span>
+        </div>
+        <div class="stat-value" id="stat-kerja">0</div>
+      </article>
+      <article class="stat-card selesai">
+        <div class="stat-top">
+          <span class="stat-label">Selesai</span>
+          <span class="stat-icon" aria-hidden="true">S</span>
+        </div>
+        <div class="stat-value" id="stat-selesai">0</div>
+      </article>
+      <article class="stat-card pendapatan">
+        <div class="stat-top">
+          <span class="stat-label">Total Pendapatan</span>
+          <span class="stat-icon" aria-hidden="true">Rp</span>
+        </div>
+        <div class="stat-value money" id="stat-pendapatan">Rp 0</div>
+      </article>
+    </section>
+
+    <!-- ================= NEW ORDER FORM ================= -->
+    <section class="panel form-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Pendaftaran Servis Baru</h2>
+          <p>Ketik plat nomor lalu keluar dari kolom untuk mengisi nama &amp; tipe motor secara otomatis.</p>
+        </div>
+      </div>
+
+      <form id="order-form" class="form-grid" autocomplete="off">
+        <div class="field" id="plat-field">
+          <label for="plat_nomor">Plat Nomor <span class="req">*</span></label>
+          <input class="input plat" id="plat_nomor" name="plat_nomor" type="text"
+                 placeholder="B 1234 XYZ" maxlength="20" required />
+          <span class="hint-text" id="plat-hint">Pelanggan lama? Nama &amp; tipe motor akan terisi otomatis.</span>
+        </div>
+
+        <div class="field">
+          <label for="nama_pelanggan">Nama Pelanggan <span class="req">*</span></label>
+          <input class="input" id="nama_pelanggan" name="nama_pelanggan" type="text"
+                 placeholder="Budi Santoso" maxlength="100" required />
+        </div>
+
+        <div class="field">
+          <label for="tipe_motor">Tipe Motor <span class="req">*</span></label>
+          <input class="input" id="tipe_motor" name="tipe_motor" type="text"
+                 placeholder="Honda Vario 125" maxlength="100" required />
+        </div>
+
+        <div class="field">
+          <label for="km_masuk">KM Masuk <span class="req">*</span></label>
+          <input class="input" id="km_masuk" name="km_masuk" type="number"
+                 placeholder="24500" min="0" step="1" required />
+        </div>
+
+        <div class="field full">
+          <label for="keluhan">Keluhan / Permintaan</label>
+          <textarea class="textarea" id="keluhan" name="keluhan" maxlength="1000"
+                    placeholder="Contoh: servis rutin, ganti oli mesin, cek rem depan..."></textarea>
+        </div>
+
+        <div class="form-actions">
+          <button class="btn btn-accent" type="submit" id="submit-order">Daftarkan Servis</button>
+          <button class="btn btn-ghost" type="reset">Bersihkan Form</button>
+        </div>
+      </form>
+    </section>
+
+    <!-- ================= ORDER LIST ================= -->
+    <section class="panel">
+      <div class="panel-header">
+        <div>
+          <h2>Daftar Order Servis</h2>
+          <p id="order-count">Memuat data order...</p>
+        </div>
+      </div>
+
+      <div class="toolbar">
+        <div class="search-box">
+          <svg class="search-icon" width="16" height="16" viewBox="0 0 24 24" fill="none"
+               stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
+            <circle cx="11" cy="11" r="7"></circle>
+            <line x1="21" y1="21" x2="16.5" y2="16.5"></line>
+          </svg>
+          <input class="input" id="search-input" type="search"
+                 placeholder="Cari nama, plat nomor, atau kode tracking..." />
+        </div>
+        <div class="status-filters" id="status-filters" role="group" aria-label="Filter status">
+          <button type="button" class="filter-chip active" data-status="">Semua</button>
+          <button type="button" class="filter-chip" data-status="Booking">Booking</button>
+          <button type="button" class="filter-chip" data-status="Antre">Antre</button>
+          <button type="button" class="filter-chip" data-status="Dikerjakan">Dikerjakan</button>
+          <button type="button" class="filter-chip" data-status="Selesai">Selesai</button>
+        </div>
+        <div class="toolbar-actions">
+          <button type="button" class="btn btn-outline-danger btn-sm" id="bulk-delete-btn" disabled>
+            Hapus Terpilih (0)
+          </button>
+          <button type="button" class="btn btn-ghost btn-sm" id="delete-completed-btn">
+            Hapus Semua Selesai
+          </button>
+        </div>
+      </div>
+
+      <div class="table-wrap" id="table-wrap">
+        <table class="orders-table">
+          <thead>
+            <tr>
+              <th style="width: 36px;" class="check-col">
+                <input type="checkbox" id="select-all-completed" class="select-checkbox" disabled
+                       aria-label="Pilih semua order selesai di halaman ini" />
+              </th>
+              <th>Kode Tracking</th>
+              <th>Pelanggan</th>
+              <th>Kendaraan</th>
+              <th>KM Masuk</th>
+              <th>Keluhan</th>
+              <th>Biaya</th>
+              <th>Status</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="orders-body"></tbody>
+        </table>
+      </div>
+
+      <div class="orders-pagination hidden" id="orders-pagination"></div>
+
+      <div class="skeleton-list" id="orders-loading">
+        <div class="skeleton-row"></div>
+        <div class="skeleton-row"></div>
+        <div class="skeleton-row"></div>
+      </div>
+
+      <div class="empty-state hidden" id="orders-empty">
+        <strong>Belum ada order servis</strong>
+        <span id="orders-empty-text">Daftarkan servis baru melalui form di atas.</span>
+      </div>
+    </section>
+
+    <!-- ================= INVENTORY ================= -->
+    <section class="panel" id="inventory-panel">
+      <div class="panel-header">
+        <div>
+          <h2>Manajemen Stok Oli &amp; Sparepart</h2>
+          <p id="inventory-count">Memuat data stok oli dan sparepart...</p>
+        </div>
+      </div>
+
+      <form id="inventory-form" class="inventory-form" autocomplete="off">
+        <div class="field">
+          <label for="inventory-name">Nama Item <span class="req">*</span></label>
+          <input class="input" id="inventory-name" type="text" placeholder="Contoh: Oli Mesin 10W-40" maxlength="100" required />
+        </div>
+        <div class="field">
+          <label for="inventory-category">Kategori <span class="req">*</span></label>
+          <select class="select" id="inventory-category" required>
+            <option value="Oli">Oli</option>
+            <option value="Sparepart">Sparepart</option>
+            <option value="Jasa">Jasa</option>
+          </select>
+        </div>
+        <div class="field">
+          <label for="inventory-price">Harga (Rp) <span class="req">*</span></label>
+          <input class="input" id="inventory-price" type="number" min="0" step="1" placeholder="65000" required />
+        </div>
+        <div class="field">
+          <label for="inventory-stock">Stok Awal <span class="req">*</span></label>
+          <input class="input" id="inventory-stock" type="number" min="0" step="1" value="0" required />
+        </div>
+        <div class="inventory-form-action">
+          <button class="btn btn-primary" type="submit" id="inventory-submit">Tambah Item</button>
+        </div>
+      </form>
+
+      <div class="table-wrap">
+        <table class="orders-table inventory-table">
+          <thead>
+            <tr>
+              <th>Nama Item</th>
+              <th>Kategori</th>
+              <th>Harga</th>
+              <th>Sisa Stok</th>
+              <th>Aksi</th>
+            </tr>
+          </thead>
+          <tbody id="inventory-body"></tbody>
+        </table>
+      </div>
+
+      <div class="empty-state hidden" id="inventory-empty">
+        <strong>Belum ada data stok</strong>
+        <span>Tambahkan oli atau sparepart melalui form di atas.</span>
+      </div>
+    </section>
+  </main>
+
+  <!-- ================= DETAIL MODAL ================= -->
+  <div class="modal-overlay" id="detail-modal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+      <div class="modal-header">
+        <div>
+          <h3 id="modal-title">Rincian Biaya Servis</h3>
+          <div class="sub" id="modal-sub">-</div>
+        </div>
+        <button type="button" class="modal-close" id="modal-close" aria-label="Tutup modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div id="modal-items-wrap">
+          <table class="items-table">
+            <thead>
+              <tr>
+                <th>Jasa / Sparepart</th>
+                <th class="right">Qty</th>
+                <th class="right">Subtotal</th>
+                <th class="right">Aksi</th>
+              </tr>
+            </thead>
+            <tbody id="modal-items-body"></tbody>
+          </table>
+          <div class="empty-state hidden" id="modal-items-empty" style="padding:1.2rem 0.5rem;">
+            <strong>Belum ada item</strong>
+            <span>Tambahkan jasa atau sparepart di bawah ini.</span>
+          </div>
+        </div>
+
+        <div class="total-bill" style="margin-bottom:1.2rem;">
+          <span class="label">Total Tagihan</span>
+          <span class="amount" id="modal-total">Rp 0</span>
+        </div>
+
+        <form id="add-item-form" class="add-item-form">
+          <div class="field add-item-select">
+            <label for="item-sparepart">Pilih dari Stok Oli / Sparepart</label>
+            <select class="select" id="item-sparepart">
+              <option value="">— Pilih item dari stok —</option>
+            </select>
+          </div>
+          <input class="input" id="item-name" type="text" placeholder="Nama jasa / sparepart" maxlength="150" required />
+          <input class="input" id="item-price" type="number" placeholder="Harga (Rp)" min="0" step="1" required />
+          <input class="input" id="item-qty" type="number" placeholder="Qty" min="1" step="1" value="1" required />
+          <button class="btn btn-primary" type="submit" id="add-item-submit">Tambah</button>
+        </form>
+
+        <div class="modal-actions">
+          <button type="button" class="btn btn-ghost" id="print-receipt-btn">Cetak Struk</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="print-receipt" aria-hidden="true"></div>
+
+  <!-- ================= TOAST ================= -->
+  <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+  <script src="admin.js"></script>
+</body>
+</html>
