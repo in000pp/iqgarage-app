@@ -1,13 +1,4 @@
--- ============================================================
---  MotoTrack - Sistem Tracking & Manajemen Servis Bengkel Motor
---  Import file ini melalui phpMyAdmin (XAMPP)
--- ============================================================
-
-CREATE DATABASE IF NOT EXISTS db_bengkel
-  CHARACTER SET utf8mb4
-  COLLATE utf8mb4_unicode_ci;
-
-USE db_bengkel;
+USE test;
 
 -- Bersihkan tabel lama (urutkan child dulu karena foreign key)
 DROP TABLE IF EXISTS service_items;
