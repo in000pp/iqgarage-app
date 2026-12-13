@@ -2,8 +2,9 @@ require('dotenv').config();
 
 const express = require('express');
 const cors = require('cors');
+const fs = require('fs');
 const path = require('path');
-const mysql = require('mysql2/promise');
+const Database = require('better-sqlite3');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -12,43 +13,105 @@ app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
-const pool = mysql.createPool({
-  host: process.env.DB_HOST || 'localhost',
-  port: process.env.DB_PORT ? parseInt(process.env.DB_PORT, 10) : 3306,
-  user: process.env.DB_USER || 'root',
-  password: process.env.DB_PASSWORD || '',
-  database: process.env.DB_NAME || 'db_bengkel',
-  ssl: process.env.DB_SSL === 'true' ? { rejectUnauthorized: false } : undefined,
-  waitForConnections: true,
-  connectionLimit: 10,
-  queueLimit: 0,
-  dateStrings: true,
-});
+/*
+ * Lokasi file database SQLite:
+ * - Vercel (filesystem read-only) -> /tmp/iqgarage.db
+ * - Lokal                          -> ./iqgarage.db
+ * - Bisa dioverride lewat env DB_FILE
+ */
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_URL);
+const DB_PATH =
+  process.env.DB_FILE || (IS_VERCEL ? '/tmp/iqgarage.db' : path.join(__dirname, 'iqgarage.db'));
+
+if (DB_PATH !== ':memory:') {
+  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+}
+
+const db = new Database(DB_PATH);
+db.pragma('journal_mode = WAL');
+db.pragma('foreign_keys = ON');
+
+function toParams(params) {
+  if (params === undefined || params === null) return [];
+  return Array.isArray(params) ? params : [params];
+}
+
+// Adapter agar API mirip mysql2: mengembalikan [rows] atau [result].
+async function runQuery(sql, params) {
+  const args = toParams(params);
+  const stmt = db.prepare(sql);
+
+  if (stmt.reader) {
+    return [stmt.all(...args)];
+  }
+
+  const info = stmt.run(...args);
+  return [
+    {
+      insertId: info.lastInsertRowid,
+      affectedRows: info.changes,
+      changes: info.changes,
+    },
+  ];
+}
+
+function createConnection() {
+  return {
+    query: (sql, params) => runQuery(sql, params),
+    execute: (sql, params) => runQuery(sql, params),
+    beginTransaction: async () => {
+      if (!db.inTransaction) db.exec('BEGIN');
+    },
+    commit: async () => {
+      if (db.inTransaction) db.exec('COMMIT');
+    },
+    rollback: async () => {
+      if (db.inTransaction) db.exec('ROLLBACK');
+    },
+    release: () => {},
+  };
+}
+
+const pool = {
+  query: (sql, params) => runQuery(sql, params),
+  execute: (sql, params) => runQuery(sql, params),
+  getConnection: async () => createConnection(),
+};
 
 const VALID_STATUS = ['Antre', 'Dikerjakan', 'Selesai', 'Booking'];
 
 /* ============================ SCHEMA ============================ */
 
-async function columnExists(table, column) {
-  const [rows] = await pool.query(
-    `SELECT 1 FROM information_schema.COLUMNS
-     WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ? AND COLUMN_NAME = ?
-     LIMIT 1`,
-    [table, column]
-  );
-  return rows.length > 0;
+const SCHEMA_FILE = path.join(__dirname, 'database.sql');
+
+function ensureColumns(table, columns) {
+  const existing = db
+    .prepare(`PRAGMA table_info(${table})`)
+    .all()
+    .map((col) => col.name);
+
+  for (const [name, definition] of Object.entries(columns)) {
+    if (!existing.includes(name)) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+    }
+  }
 }
 
 async function initDatabase() {
-  await pool.query(`
-    CREATE TABLE IF NOT EXISTS spareparts (
-      id INT AUTO_INCREMENT PRIMARY KEY,
-      name VARCHAR(100) NOT NULL,
-      category ENUM('Oli', 'Sparepart', 'Jasa') NOT NULL,
-      price INT NOT NULL,
-      stock INT NOT NULL DEFAULT 0
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci
-  `);
+  // Buat tabel service_orders, service_items, spareparts + 3 data contoh
+  // dari database.sql (idempotent, aman dijalankan berulang).
+  if (fs.existsSync(SCHEMA_FILE)) {
+    db.exec(fs.readFileSync(SCHEMA_FILE, 'utf8'));
+  }
+
+  // Kompatibilitas untuk file database lama yang belum punya kolom baru.
+  ensureColumns('service_orders', {
+    booking_date: 'TEXT',
+  });
+  ensureColumns('service_items', {
+    sparepart_id: 'INTEGER',
+    qty: 'INTEGER NOT NULL DEFAULT 1',
+  });
 
   const [seedCheck] = await pool.query('SELECT COUNT(*) AS total FROM spareparts');
   if (Number(seedCheck[0].total) === 0) {
@@ -81,23 +144,6 @@ async function initDatabase() {
         [tire.name, tire.category, tire.price, tire.stock]
       );
     }
-  }
-
-  await pool.query(`
-    ALTER TABLE service_orders
-    MODIFY COLUMN status ENUM('Antre', 'Dikerjakan', 'Selesai', 'Booking') DEFAULT 'Antre'
-  `);
-
-  if (!(await columnExists('service_orders', 'booking_date'))) {
-    await pool.query('ALTER TABLE service_orders ADD COLUMN booking_date VARCHAR(50) NULL AFTER keluhan');
-  }
-
-  if (!(await columnExists('service_items', 'sparepart_id'))) {
-    await pool.query('ALTER TABLE service_items ADD COLUMN sparepart_id INT NULL AFTER harga');
-  }
-
-  if (!(await columnExists('service_items', 'qty'))) {
-    await pool.query('ALTER TABLE service_items ADD COLUMN qty INT NOT NULL DEFAULT 1 AFTER harga');
   }
 }
 
@@ -412,7 +458,7 @@ app.post('/api/bookings', async (req, res) => {
       }
 
       const [oilRows] = await conn.query(
-        'SELECT id, name, price, stock FROM spareparts WHERE id = ? FOR UPDATE',
+        'SELECT id, name, price, stock FROM spareparts WHERE id = ?',
         [oilId]
       );
 
@@ -446,7 +492,7 @@ app.post('/api/bookings', async (req, res) => {
       }
 
       const [tireRows] = await conn.query(
-        'SELECT id, name, price, stock FROM spareparts WHERE id = ? FOR UPDATE',
+        'SELECT id, name, price, stock FROM spareparts WHERE id = ?',
         [tireId]
       );
 
@@ -602,7 +648,7 @@ app.post('/api/orders/:id/items', async (req, res) => {
       }
 
       const [spRows] = await conn.query(
-        'SELECT id, name, price, stock FROM spareparts WHERE id = ? FOR UPDATE',
+        'SELECT id, name, price, stock FROM spareparts WHERE id = ?',
         [sparepartId]
       );
 

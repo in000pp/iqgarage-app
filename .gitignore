@@ -1,2 +1,6 @@
 node_modules/
 .env
+iqgarage.db
+iqgarage.db-journal
+iqgarage.db-wal
+iqgarage.db-shm
