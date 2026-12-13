@@ -10,6 +10,7 @@ const state = {
   orders: [],
   allOrders: [],
   spareparts: [],
+  inventoryCategory: '',
   status: '',
   search: '',
   page: 1,
@@ -75,6 +76,21 @@ function escapeHtml(value) {
 
 function normalizePlat(value) {
   return String(value || '').replace(/\s+/g, '').toUpperCase();
+}
+
+function getItemCategory(item) {
+  if (!item) return '';
+  return String(item.category ?? item.kategori ?? item.category_name ?? item.type ?? '')
+    .trim()
+    .toLowerCase();
+}
+
+function canonicalCategory(value) {
+  const raw = String(value ?? '').trim().toLowerCase();
+  if (raw === 'oli') return 'Oli';
+  if (raw === 'sparepart') return 'Sparepart';
+  if (raw === 'jasa') return 'Jasa';
+  return '';
 }
 
 async function api(url, options = {}) {
@@ -198,25 +214,37 @@ function renderInventory() {
   const countEl = document.getElementById('inventory-count');
   if (!tbody) return;
 
-  if (state.spareparts.length === 0) {
+  const activeFilter = String(state.inventoryCategory || '').trim().toLowerCase();
+  const items = activeFilter
+    ? state.spareparts.filter((item) => getItemCategory(item) === activeFilter)
+    : state.spareparts;
+
+  if (items.length === 0) {
     tbody.innerHTML = '';
     emptyEl.classList.remove('hidden');
-    countEl.textContent = 'Belum ada data stok oli dan sparepart.';
+    if (state.spareparts.length === 0) {
+      countEl.textContent = 'Belum ada data stok oli dan sparepart.';
+    } else {
+      countEl.textContent = `Tidak ada item stok untuk kategori "${state.inventoryCategory}".`;
+    }
     return;
   }
 
   emptyEl.classList.add('hidden');
-  tbody.innerHTML = state.spareparts
-    .map((item) => {
+  tbody.innerHTML = items
+    .map((item, index) => {
       const stock = Number(item.stock) || 0;
       const low = stock <= 3;
       return `
         <tr>
+          <td data-label="No" class="row-num">${index + 1}</td>
           <td data-label="Nama Item">
             <div class="inventory-name">${escapeHtml(item.name)}</div>
           </td>
           <td data-label="Kategori">
-            <span class="category-badge">${escapeHtml(item.category)}</span>
+            <span class="category-badge">${escapeHtml(
+              item.category ?? item.kategori ?? item.category_name ?? ''
+            )}</span>
           </td>
           <td data-label="Harga">
             <span class="money">${formatRupiah(item.price)}</span>
@@ -225,16 +253,25 @@ function renderInventory() {
             <span class="stock-badge ${low ? 'stock-low' : ''}">${stock}</span>
           </td>
           <td data-label="Aksi" class="actions-cell">
-            <button type="button" class="btn btn-ghost btn-sm" data-restock="${item.id}">
-              + Restock
-            </button>
+            <div class="row-actions">
+              <button type="button" class="btn btn-ghost btn-sm" data-restock="${item.id}">
+                + Restock
+              </button>
+              <button type="button" class="btn btn-ghost btn-sm" data-edit="${item.id}">
+                Edit
+              </button>
+              <button type="button" class="btn btn-danger btn-sm" data-delete="${item.id}">
+                Hapus
+              </button>
+            </div>
           </td>
         </tr>`;
     })
     .join('');
 
-  const lowCount = state.spareparts.filter((item) => Number(item.stock) <= 3).length;
-  countEl.textContent = `Menampilkan ${state.spareparts.length} item stok${lowCount ? ` • ${lowCount} item stok menipis` : ''}.`;
+  const lowCount = items.filter((item) => Number(item.stock) <= 3).length;
+  const filterText = activeFilter ? ` kategori ${escapeHtml(state.inventoryCategory)}` : '';
+  countEl.textContent = `Menampilkan ${items.length} item stok${filterText}${lowCount ? ` • ${lowCount} item stok menipis` : ''}.`;
 }
 
 function populateSparepartSelect() {
@@ -327,6 +364,94 @@ async function restockItem(id) {
       body: JSON.stringify({ qty }),
     });
     showToast(`Stok ${item.name} bertambah ${qty}`, 'success');
+    await loadSpareparts();
+  } catch (err) {
+    showToast(err.message, 'error');
+  }
+}
+
+function openEditInventory(id) {
+  const item = state.spareparts.find((sp) => Number(sp.id) === Number(id));
+  if (!item) return;
+
+  document.getElementById('edit-inventory-id').value = item.id;
+  document.getElementById('edit-inventory-name').value = item.name ?? '';
+  document.getElementById('edit-inventory-category').value =
+    canonicalCategory(item.category ?? item.kategori) || 'Oli';
+  document.getElementById('edit-inventory-price').value = Number(item.price) || 0;
+  document.getElementById('edit-inventory-stock').value = Number(item.stock) || 0;
+  document.getElementById('edit-modal-sub').textContent = `ID #${item.id} • ${item.name ?? ''}`;
+
+  const overlay = document.getElementById('edit-item-modal');
+  overlay.classList.add('open');
+  overlay.setAttribute('aria-hidden', 'false');
+  document.body.style.overflow = 'hidden';
+}
+
+function closeEditInventory() {
+  const overlay = document.getElementById('edit-item-modal');
+  if (!overlay) return;
+  overlay.classList.remove('open');
+  overlay.setAttribute('aria-hidden', 'true');
+  document.body.style.overflow = '';
+}
+
+async function submitEditInventory(event) {
+  event.preventDefault();
+  const submitBtn = document.getElementById('edit-inventory-submit');
+  const id = Number(document.getElementById('edit-inventory-id').value);
+
+  const payload = {
+    name: document.getElementById('edit-inventory-name').value.trim(),
+    category: document.getElementById('edit-inventory-category').value,
+    price: Number(document.getElementById('edit-inventory-price').value),
+    stock: Number(document.getElementById('edit-inventory-stock').value),
+  };
+
+  if (!payload.name) {
+    showToast('Nama item wajib diisi', 'error');
+    return;
+  }
+  if (Number.isNaN(payload.price) || payload.price < 0) {
+    showToast('Harga item tidak valid', 'error');
+    return;
+  }
+  if (Number.isNaN(payload.stock) || payload.stock < 0) {
+    showToast('Stok item tidak valid', 'error');
+    return;
+  }
+
+  submitBtn.disabled = true;
+  submitBtn.textContent = 'Menyimpan...';
+
+  try {
+    await api(`/api/spareparts/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+    closeEditInventory();
+    showToast(`Item "${payload.name}" berhasil diperbarui`, 'success');
+    await loadSpareparts();
+  } catch (err) {
+    showToast(err.message, 'error');
+  } finally {
+    submitBtn.disabled = false;
+    submitBtn.textContent = 'Simpan Perubahan';
+  }
+}
+
+async function deleteInventoryItem(id) {
+  const item = state.spareparts.find((sp) => Number(sp.id) === Number(id));
+  if (!item) return;
+
+  const confirmed = window.confirm(
+    `Hapus "${item.name}" dari stok? Tindakan ini tidak dapat dibatalkan.`
+  );
+  if (!confirmed) return;
+
+  try {
+    await api(`/api/spareparts/${id}`, { method: 'DELETE' });
+    showToast(`Item "${item.name}" berhasil dihapus`, 'success');
     await loadSpareparts();
   } catch (err) {
     showToast(err.message, 'error');
@@ -1079,10 +1204,54 @@ function initEvents() {
   const inventoryForm = document.getElementById('inventory-form');
   inventoryForm.addEventListener('submit', addInventoryItem);
 
+  const inventoryFilter = document.getElementById('inventory-filter-category');
+  if (inventoryFilter) {
+    inventoryFilter.addEventListener('change', () => {
+      state.inventoryCategory = inventoryFilter.value;
+      renderInventory();
+    });
+  }
+
   document.getElementById('inventory-body').addEventListener('click', (event) => {
-    const button = event.target.closest('[data-restock]');
-    if (!button) return;
-    restockItem(button.dataset.restock);
+    const restockBtn = event.target.closest('[data-restock]');
+    if (restockBtn) {
+      restockItem(restockBtn.dataset.restock);
+      return;
+    }
+
+    const editBtn = event.target.closest('[data-edit]');
+    if (editBtn) {
+      openEditInventory(editBtn.dataset.edit);
+      return;
+    }
+
+    const deleteBtn = event.target.closest('[data-delete]');
+    if (deleteBtn) {
+      deleteInventoryItem(deleteBtn.dataset.delete);
+    }
+  });
+
+  const editInventoryForm = document.getElementById('edit-inventory-form');
+  if (editInventoryForm) {
+    editInventoryForm.addEventListener('submit', submitEditInventory);
+  }
+
+  const editModalClose = document.getElementById('edit-modal-close');
+  if (editModalClose) editModalClose.addEventListener('click', closeEditInventory);
+  const editModalCancel = document.getElementById('edit-modal-cancel');
+  if (editModalCancel) editModalCancel.addEventListener('click', closeEditInventory);
+
+  const editModal = document.getElementById('edit-item-modal');
+  if (editModal) {
+    editModal.addEventListener('click', (event) => {
+      if (event.target.id === 'edit-item-modal') closeEditInventory();
+    });
+  }
+
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    const overlay = document.getElementById('edit-item-modal');
+    if (overlay && overlay.classList.contains('open')) closeEditInventory();
   });
 
   const sparepartSelect = document.getElementById('item-sparepart');

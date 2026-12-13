@@ -2170,6 +2170,32 @@ button.nav-link {
   margin-bottom: 1.1rem;
 }
 
+.inventory-toolbar {
+  display: flex;
+  justify-content: flex-end;
+  align-items: flex-end;
+  margin-bottom: 0.85rem;
+}
+
+.inventory-filter-field {
+  min-width: 190px;
+}
+
+.inventory-table .row-num-col,
+.inventory-table .row-num {
+  width: 52px;
+  text-align: center;
+  padding-left: 0.55rem;
+  padding-right: 0.55rem;
+}
+
+.inventory-table .row-num {
+  font-family: var(--font-mono);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-soft);
+}
+
 .inventory-form .field {
   min-width: 0;
 }
@@ -2226,7 +2252,7 @@ button.nav-link {
 }
 
 .inventory-table {
-  min-width: 640px;
+  min-width: 720px;
 }
 
 /* ============================================================
@@ -2260,7 +2286,9 @@ button.nav-link {
 
 .modal-actions {
   display: flex;
+  flex-direction: row;
   justify-content: flex-end;
+  gap: 0.5rem;
   margin-top: 1rem;
   padding-top: 1rem;
   border-top: 1px dashed var(--border-strong);

@@ -235,10 +235,23 @@
         </div>
       </form>
 
+      <div class="inventory-toolbar">
+        <div class="field inventory-filter-field">
+          <label for="inventory-filter-category">Filter Kategori</label>
+          <select class="select" id="inventory-filter-category">
+            <option value="">Semua Kategori</option>
+            <option value="Oli">Oli</option>
+            <option value="Sparepart">Sparepart</option>
+            <option value="Jasa">Jasa</option>
+          </select>
+        </div>
+      </div>
+
       <div class="table-wrap">
         <table class="orders-table inventory-table">
           <thead>
             <tr>
+              <th class="row-num-col">No</th>
               <th>Nama Item</th>
               <th>Kategori</th>
               <th>Harga</th>
@@ -313,6 +326,49 @@
   </div>
 
   <div id="print-receipt" aria-hidden="true"></div>
+
+  <!-- ================= EDIT STOK MODAL ================= -->
+  <div class="modal-overlay" id="edit-item-modal" aria-hidden="true">
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="edit-modal-title">
+      <div class="modal-header">
+        <div>
+          <h3 id="edit-modal-title">Edit Item Stok</h3>
+          <div class="sub" id="edit-modal-sub">-</div>
+        </div>
+        <button type="button" class="modal-close" id="edit-modal-close" aria-label="Tutup modal">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <form id="edit-inventory-form" class="form-grid" autocomplete="off">
+          <input type="hidden" id="edit-inventory-id" />
+          <div class="field full">
+            <label for="edit-inventory-name">Nama Item <span class="req">*</span></label>
+            <input class="input" id="edit-inventory-name" type="text" maxlength="100" required />
+          </div>
+          <div class="field">
+            <label for="edit-inventory-category">Kategori <span class="req">*</span></label>
+            <select class="select" id="edit-inventory-category" required>
+              <option value="Oli">Oli</option>
+              <option value="Sparepart">Sparepart</option>
+              <option value="Jasa">Jasa</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="edit-inventory-price">Harga (Rp) <span class="req">*</span></label>
+            <input class="input" id="edit-inventory-price" type="number" min="0" step="1" required />
+          </div>
+          <div class="field">
+            <label for="edit-inventory-stock">Sisa Stok <span class="req">*</span></label>
+            <input class="input" id="edit-inventory-stock" type="number" min="0" step="1" required />
+          </div>
+          <div class="modal-actions field full">
+            <button type="button" class="btn btn-ghost" id="edit-modal-cancel">Batal</button>
+            <button type="submit" class="btn btn-primary" id="edit-inventory-submit">Simpan Perubahan</button>
+          </div>
+        </form>
+      </div>
+    </div>
+  </div>
 
   <!-- ================= TOAST ================= -->
   <div class="toast-container" id="toast-container" aria-live="polite"></div>

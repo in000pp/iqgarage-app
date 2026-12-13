@@ -79,6 +79,13 @@ const pool = {
 };
 
 const VALID_STATUS = ['Antre', 'Dikerjakan', 'Selesai', 'Booking'];
+const VALID_CATEGORIES = ['Oli', 'Sparepart', 'Jasa'];
+
+function normalizeCategory(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return null;
+  return VALID_CATEGORIES.find((category) => category.toLowerCase() === raw.toLowerCase()) || null;
+}
 
 /* ============================ SCHEMA ============================ */
 
@@ -315,9 +322,9 @@ app.get('/api/spareparts', async (req, res) => {
 app.post('/api/spareparts', async (req, res) => {
   try {
     const { name, category, price, stock } = req.body || {};
-    const validCategories = ['Oli', 'Sparepart', 'Jasa'];
+    const normalizedCategory = normalizeCategory(category);
 
-    if (!name || !String(name).trim() || !validCategories.includes(category)) {
+    if (!name || !String(name).trim() || !normalizedCategory) {
       return res.status(400).json({ message: 'Nama dan kategori item wajib diisi dengan benar' });
     }
 
@@ -333,7 +340,7 @@ app.post('/api/spareparts', async (req, res) => {
 
     const [result] = await pool.query(
       'INSERT INTO spareparts (name, category, price, stock) VALUES (?, ?, ?, ?)',
-      [String(name).trim(), category, parsedPrice, parsedStock]
+      [String(name).trim(), normalizedCategory, parsedPrice, parsedStock]
     );
 
     const [rows] = await pool.query('SELECT * FROM spareparts WHERE id = ?', [result.insertId]);
@@ -341,6 +348,88 @@ app.post('/api/spareparts', async (req, res) => {
   } catch (err) {
     console.error('POST /api/spareparts', err);
     res.status(500).json({ message: 'Gagal menambah sparepart', error: err.message });
+  }
+});
+
+// PUT ubah data sparepart / oli (nama, kategori, stok, harga)
+app.put('/api/spareparts/:id', async (req, res) => {
+  try {
+    const id = parseInt(req.params.id, 10);
+    if (Number.isNaN(id)) {
+      return res.status(400).json({ message: 'ID item tidak valid' });
+    }
+
+    const [existingRows] = await pool.query('SELECT * FROM spareparts WHERE id = ?', [id]);
+    if (existingRows.length === 0) {
+      return res.status(404).json({ message: 'Item tidak ditemukan' });
+    }
+
+    const current = existingRows[0];
+    const body = req.body || {};
+
+    const name = body.name === undefined ? current.name : String(body.name).trim();
+    if (!name) {
+      return res.status(400).json({ message: 'Nama item wajib diisi' });
+    }
+
+    const category =
+      body.category === undefined ? current.category : normalizeCategory(body.category);
+    if (!category) {
+      return res.status(400).json({ message: 'Kategori item tidak valid' });
+    }
+
+    const parsedPrice = parseInt(body.price === undefined ? current.price : body.price, 10);
+    if (Number.isNaN(parsedPrice) || parsedPrice < 0) {
+      return res.status(400).json({ message: 'Harga harus berupa angka valid' });
+    }
+
+    const parsedStock = parseInt(body.stock === undefined ? current.stock : body.stock, 10);
+    if (Number.isNaN(parsedStock) || parsedStock < 0) {
+      return res.status(400).json({ message: 'Stok harus berupa angka valid' });
+    }
+
+    await pool.query(
+      'UPDATE spareparts SET name = ?, category = ?, price = ?, stock = ? WHERE id = ?',
+      [name, category, parsedPrice, parsedStock, id]
+    );
+
+    const [rows] = await pool.query('SELECT * FROM spareparts WHERE id = ?', [id]);
+    res.json(rows[0]);
+  } catch (err) {
+    console.error('PUT /api/spareparts/:id', err);
+    res.status(500).json({ message: 'Gagal mengubah item stok', error: err.message });
+  }
+});
+
+// DELETE hapus sparepart / oli
+app.delete('/api/spareparts/:id', async (req, res) => {
+  const id = parseInt(req.params.id, 10);
+  if (Number.isNaN(id)) {
+    return res.status(400).json({ message: 'ID item tidak valid' });
+  }
+
+  const conn = await pool.getConnection();
+  try {
+    await conn.beginTransaction();
+
+    const [existingRows] = await conn.query('SELECT id FROM spareparts WHERE id = ?', [id]);
+    if (existingRows.length === 0) {
+      await conn.rollback();
+      return res.status(404).json({ message: 'Item tidak ditemukan' });
+    }
+
+    // Lepaskan relasi item servis lama agar riwayat tetap utuh.
+    await conn.query('UPDATE service_items SET sparepart_id = NULL WHERE sparepart_id = ?', [id]);
+    await conn.query('DELETE FROM spareparts WHERE id = ?', [id]);
+
+    await conn.commit();
+    res.json({ message: 'Item stok berhasil dihapus', id });
+  } catch (err) {
+    await conn.rollback();
+    console.error('DELETE /api/spareparts/:id', err);
+    res.status(500).json({ message: 'Gagal menghapus item stok', error: err.message });
+  } finally {
+    conn.release();
   }
 });
 
