@@ -28,8 +28,15 @@ const STATUS_INDEX = {
 const state = {
   oils: [],
   tires: [],
+  slots: [],
+  selectedJam: '',
   activeTab: 'track',
 };
+
+function localDateString(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
 
 const els = {
   form: document.getElementById('track-form'),
@@ -41,6 +48,9 @@ const els = {
   errorText: document.getElementById('track-error-text'),
   bookingForm: document.getElementById('booking-form'),
   bookingSubmit: document.getElementById('booking-submit'),
+  bookingDate: document.getElementById('booking-date'),
+  bookingSlots: document.getElementById('booking-slots'),
+  bookingSlotHint: document.getElementById('booking-slot-hint'),
   bookingOil: document.getElementById('booking-oil'),
   bookingTire: document.getElementById('booking-tire'),
   bookingError: document.getElementById('booking-error'),
@@ -257,6 +267,66 @@ async function loadBookingStock() {
       .join('');
 }
 
+async function loadSlots() {
+  const tanggal = els.bookingDate.value || localDateString();
+  state.selectedJam = '';
+  els.bookingSlots.innerHTML = '';
+  els.bookingSlotHint.textContent = 'Memuat slot jam tersedia...';
+
+  try {
+    const response = await fetch(`/api/slots?tanggal=${encodeURIComponent(tanggal)}`);
+    let data = null;
+    try {
+      data = await response.json();
+    } catch (err) {
+      data = null;
+    }
+    if (!response.ok) {
+      throw new Error((data && data.message) || 'Gagal memuat slot jam');
+    }
+    state.slots = Array.isArray(data && data.slots) ? data.slots : [];
+    renderSlots();
+  } catch (err) {
+    state.slots = [];
+    els.bookingSlots.innerHTML = '';
+    els.bookingSlotHint.textContent = err.message || 'Gagal memuat slot jam.';
+  }
+}
+
+function renderSlots() {
+  if (state.slots.length === 0) {
+    els.bookingSlots.innerHTML =
+      '<span class="slot-empty">Tidak ada slot jam untuk tanggal ini.</span>';
+    els.bookingSlotHint.textContent = 'Pilih tanggal lain untuk melihat slot tersedia.';
+    return;
+  }
+
+  els.bookingSlots.innerHTML = state.slots
+    .map((slot) => {
+      const booked = !slot.tersedia;
+      const selected = slot.jam === state.selectedJam;
+      const classes = ['slot-btn'];
+      if (selected) classes.push('selected');
+      if (booked) classes.push('booked');
+      return `<button type="button" class="${classes.join(' ')}" data-jam="${escapeHtml(
+        slot.jam
+      )}"${booked ? ' disabled' : ''} role="radio" aria-checked="${
+        selected ? 'true' : 'false'
+      }">${escapeHtml(slot.jam)}${booked ? '<span class="slot-tag">Penuh</span>' : ''}</button>`;
+    })
+    .join('');
+
+  const available = state.slots.filter((slot) => slot.tersedia).length;
+  els.bookingSlotHint.textContent = `${available} dari ${state.slots.length} slot jam tersedia untuk tanggal ini.`;
+}
+
+function selectSlot(jam) {
+  const slot = state.slots.find((entry) => entry.jam === jam);
+  if (!slot || !slot.tersedia) return;
+  state.selectedJam = jam;
+  renderSlots();
+}
+
 function showBookingError(message) {
   els.bookingError.textContent = message;
   els.bookingError.classList.remove('hidden');
@@ -279,7 +349,12 @@ function showBookingSuccess(data, payload) {
   document.getElementById('success-tire').textContent = tire
     ? `${tire.name} (${formatRupiah(tire.price)})`
     : 'Tanpa ban';
-  document.getElementById('success-date').textContent = formatDate(payload.booking_date);
+  document.getElementById('success-date').textContent = payload.tanggal_booking
+    ? new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'long', year: 'numeric' }).format(
+        new Date(`${payload.tanggal_booking}T00:00:00`)
+      )
+    : '-';
+  document.getElementById('success-time').textContent = payload.jam_booking || '-';
   const total = (oil ? Number(oil.price) : 0) + (tire ? Number(tire.price) : 0);
   document.getElementById('success-total').textContent = formatRupiah(total);
 
@@ -292,18 +367,27 @@ async function submitBooking(event) {
   event.preventDefault();
   hideBookingError();
 
+  const tanggalBooking = document.getElementById('booking-date').value;
   const payload = {
     customer_name: document.getElementById('booking-name').value.trim(),
     plate_number: document.getElementById('booking-plate').value.trim(),
     vehicle_type: document.getElementById('booking-motor').value.trim(),
-    booking_date: document.getElementById('booking-date').value,
+    tanggal_booking: tanggalBooking,
+    jam_booking: state.selectedJam,
+    booking_date: tanggalBooking && state.selectedJam
+      ? `${tanggalBooking} ${state.selectedJam}`
+      : tanggalBooking,
     complaint: document.getElementById('booking-complaint').value.trim(),
     oil_id: els.bookingOil.value ? Number(els.bookingOil.value) : null,
     tire_id: els.bookingTire.value ? Number(els.bookingTire.value) : null,
   };
 
-  if (!payload.customer_name || !payload.plate_number || !payload.vehicle_type || !payload.booking_date) {
+  if (!payload.customer_name || !payload.plate_number || !payload.vehicle_type || !payload.tanggal_booking) {
     showBookingError('Lengkapi nama pelanggan, plat nomor, tipe motor, dan jadwal kedatangan.');
+    return;
+  }
+  if (!payload.jam_booking) {
+    showBookingError('Pilih slot jam booking terlebih dahulu.');
     return;
   }
 
@@ -330,7 +414,9 @@ async function submitBooking(event) {
 
     showBookingSuccess(data || {}, payload);
     els.bookingForm.reset();
+    els.bookingDate.value = localDateString();
     await loadBookingStock();
+    await loadSlots();
   } catch (err) {
     showBookingError(err.message || 'Gagal membuat booking servis');
   } finally {
@@ -368,11 +454,28 @@ document.querySelectorAll('.portal-tab').forEach((tab) => {
 
 els.bookingForm.addEventListener('submit', submitBooking);
 
+els.bookingDate.addEventListener('change', () => {
+  if (!els.bookingDate.value) els.bookingDate.value = localDateString();
+  loadSlots();
+});
+
+els.bookingSlots.addEventListener('click', (event) => {
+  const button = event.target.closest('.slot-btn[data-jam]');
+  if (!button || button.disabled) return;
+  selectSlot(button.dataset.jam);
+});
+
 document.getElementById('booking-again').addEventListener('click', () => {
   els.bookingSuccess.classList.add('hidden');
   els.bookingForm.classList.remove('hidden');
   hideBookingError();
+  els.bookingDate.value = localDateString();
+  loadSlots();
   document.getElementById('booking-name').focus();
 });
 
 loadBookingStock();
+
+els.bookingDate.min = localDateString();
+els.bookingDate.value = localDateString();
+loadSlots();

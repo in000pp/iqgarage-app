@@ -18,9 +18,18 @@ const state = {
   modalOrder: null,
   lastCheckedPlat: '',
   searchTimer: null,
+  orderItems: [],
+  adminSlots: [],
+  adminJam: '',
 };
 
 const ITEMS_PER_PAGE = 5;
+const LATE_TOLERANCE_MINUTES = 10;
+
+function localDateString(date = new Date()) {
+  const pad = (value) => String(value).padStart(2, '0');
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
 
 const rupiahFormatter = new Intl.NumberFormat('id-ID');
 const dateFormatter = new Intl.DateTimeFormat('id-ID', {
@@ -36,6 +45,7 @@ const STATUS_CLASS = {
   Antre: 'antre',
   Dikerjakan: 'dikerjakan',
   Selesai: 'selesai',
+  Dibatalkan: 'dibatalkan',
 };
 
 const COPY_ICON = `<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -200,6 +210,7 @@ async function loadSpareparts() {
   }
   renderInventory();
   populateSparepartSelect();
+  populateOrderItemSelect();
 }
 
 async function refreshAll() {
@@ -300,6 +311,269 @@ function getSelectedSparepart() {
   const id = Number(select.value);
   return state.spareparts.find((item) => Number(item.id) === id) || null;
 }
+
+/* ============================ ORDER WAREHOUSE ITEMS ============================ */
+
+function displayCategory(item) {
+  const raw = String(item.category ?? item.kategori ?? '').trim();
+  const name = String(item.name ?? '').trim();
+  if (raw.toLowerCase() === 'sparepart' && /^ban\b/i.test(name)) return 'Ban';
+  return raw || 'Sparepart';
+}
+
+function populateOrderItemSelect() {
+  const select = document.getElementById('order-item-select');
+  if (!select) return;
+
+  const previous = select.value;
+  const options = state.spareparts
+    .filter((item) => canonicalCategory(item.category ?? item.kategori) !== 'Jasa')
+    .map((item) => {
+      const stock = Number(item.stock) || 0;
+      const disabled = stock <= 0 ? ' disabled' : '';
+      const category = displayCategory(item);
+      return `<option value="${item.id}"${disabled}>${escapeHtml(item.name)} — ${escapeHtml(
+        category
+      )} — ${formatRupiah(item.price)} — Stok: ${stock}</option>`;
+    });
+
+  select.innerHTML =
+    '<option value="">— Pilih oli / ban / sparepart —</option>' + options.join('');
+
+  if (previous && select.querySelector(`option[value="${previous}"]:not([disabled])`)) {
+    select.value = previous;
+  }
+}
+
+function updateOrderTotals() {
+  const itemsTotal = state.orderItems.reduce(
+    (sum, item) => sum + item.price * item.qty,
+    0
+  );
+  const jasaInput = document.getElementById('biaya_jasa');
+  const biayaJasa = Math.max(0, Number(jasaInput ? jasaInput.value : 0) || 0);
+
+  const itemsEl = document.getElementById('order-items-total');
+  const serviceEl = document.getElementById('order-service-total');
+  const grandEl = document.getElementById('order-grand-total');
+
+  if (itemsEl) itemsEl.textContent = formatRupiah(itemsTotal);
+  if (serviceEl) serviceEl.textContent = formatRupiah(biayaJasa);
+  if (grandEl) grandEl.textContent = formatRupiah(itemsTotal + biayaJasa);
+}
+
+function renderOrderItems() {
+  const tbody = document.getElementById('order-items-body');
+  const emptyEl = document.getElementById('order-items-empty');
+  if (!tbody) return;
+
+  if (state.orderItems.length === 0) {
+    tbody.innerHTML = '';
+    if (emptyEl) emptyEl.classList.remove('hidden');
+    updateOrderTotals();
+    return;
+  }
+
+  if (emptyEl) emptyEl.classList.add('hidden');
+
+  tbody.innerHTML = state.orderItems
+    .map((item) => {
+      const subtotal = item.price * item.qty;
+      return `
+        <tr>
+          <td>${escapeHtml(item.name)}</td>
+          <td><span class="category-badge">${escapeHtml(item.category ?? 'Sparepart')}</span></td>
+          <td class="right">${formatRupiah(item.price)}</td>
+          <td class="right">
+            <input class="input qty-inline" type="number" min="1" step="1"
+                   max="${item.stock}" value="${item.qty}" data-order-qty="${item.sparepart_id}"
+                   aria-label="Qty ${escapeHtml(item.name)}" />
+          </td>
+          <td class="right">${formatRupiah(subtotal)}</td>
+          <td class="right">
+            <button type="button" class="btn btn-danger btn-sm"
+                    data-remove-order-item="${item.sparepart_id}">Hapus</button>
+          </td>
+        </tr>`;
+    })
+    .join('');
+
+  updateOrderTotals();
+}
+
+function addOrderItem() {
+  const select = document.getElementById('order-item-select');
+  const qtyInput = document.getElementById('order-item-qty');
+  if (!select || !qtyInput) return;
+
+  const id = Number(select.value);
+  const qty = parseInt(qtyInput.value, 10);
+
+  if (!id) {
+    showToast('Pilih barang dari stok gudang terlebih dahulu', 'error');
+    return;
+  }
+  if (!Number.isInteger(qty) || qty <= 0) {
+    showToast('Qty barang harus lebih dari 0', 'error');
+    return;
+  }
+
+  const sparepart = state.spareparts.find((item) => Number(item.id) === id);
+  if (!sparepart) {
+    showToast('Barang tidak ditemukan pada data stok', 'error');
+    return;
+  }
+
+  const stock = Number(sparepart.stock) || 0;
+  if (stock <= 0) {
+    showToast(`Stok "${sparepart.name}" habis`, 'error');
+    return;
+  }
+
+  const existing = state.orderItems.find((item) => item.sparepart_id === id);
+  const nextQty = (existing ? existing.qty : 0) + qty;
+
+  if (nextQty > stock) {
+    showToast(
+      `Stok "${sparepart.name}" hanya tersisa ${stock}. Total dipilih ${nextQty}.`,
+      'error'
+    );
+    return;
+  }
+
+  if (existing) {
+    existing.qty = nextQty;
+  } else {
+    state.orderItems.push({
+      sparepart_id: id,
+      name: sparepart.name,
+      category: displayCategory(sparepart),
+      price: Number(sparepart.price) || 0,
+      stock,
+      qty,
+    });
+  }
+
+  qtyInput.value = '1';
+  renderOrderItems();
+}
+
+function removeOrderItem(id) {
+  const numId = Number(id);
+  state.orderItems = state.orderItems.filter((item) => item.sparepart_id !== numId);
+  renderOrderItems();
+}
+
+function updateOrderItemQty(id, value) {
+  const numId = Number(id);
+  const item = state.orderItems.find((entry) => entry.sparepart_id === numId);
+  if (!item) return;
+
+  const qty = parseInt(value, 10);
+  if (!Number.isInteger(qty) || qty <= 0) {
+    showToast('Qty barang harus lebih dari 0', 'error');
+    renderOrderItems();
+    return;
+  }
+  if (qty > item.stock) {
+    showToast(`Stok "${item.name}" hanya tersisa ${item.stock}`, 'error');
+    renderOrderItems();
+    return;
+  }
+
+  item.qty = qty;
+  renderOrderItems();
+}
+
+function clearOrderItems() {
+  state.orderItems = [];
+  renderOrderItems();
+}
+
+/* ============================ ADMIN BOOKING SLOTS ============================ */
+
+function renderAdminSlots() {
+  const wrap = document.getElementById('order-slots');
+  const hint = document.getElementById('order-slot-hint');
+  if (!wrap) return;
+
+  if (!state.adminSlots.length) {
+    wrap.innerHTML = '';
+    if (hint) {
+      hint.textContent =
+        'Tidak ada slot untuk tanggal ini, atau pilih tanggal booking terlebih dahulu.';
+    }
+    return;
+  }
+
+  wrap.innerHTML = state.adminSlots
+    .map((slot) => {
+      const booked = !slot.tersedia;
+      const selected = slot.jam === state.adminJam;
+      const classes = ['slot-btn'];
+      if (selected) classes.push('selected');
+      if (booked) classes.push('booked');
+      return `<button type="button" class="${classes.join(' ')}" data-admin-jam="${escapeHtml(
+        slot.jam
+      )}"${booked ? ' disabled' : ''} role="radio" aria-checked="${
+        selected ? 'true' : 'false'
+      }">${escapeHtml(slot.jam)}${booked ? '<span class="slot-tag">Penuh</span>' : ''}</button>`;
+    })
+    .join('');
+
+  const available = state.adminSlots.filter((slot) => slot.tersedia).length;
+  if (hint) {
+    hint.textContent = `${available} dari ${state.adminSlots.length} slot jam tersedia. ${
+      state.adminJam ? `Dipilih: ${state.adminJam}.` : 'Belum ada jam dipilih.'
+    }`;
+  }
+}
+
+async function loadAdminSlots() {
+  const dateInput = document.getElementById('order-booking-date');
+  const tanggal = (dateInput && dateInput.value) || localDateString();
+  state.adminJam = '';
+
+  const wrap = document.getElementById('order-slots');
+  const hint = document.getElementById('order-slot-hint');
+  if (wrap) wrap.innerHTML = '';
+  if (hint) hint.textContent = 'Memuat slot jam tersedia...';
+
+  try {
+    const data = await api(`/api/slots?tanggal=${encodeURIComponent(tanggal)}`);
+    state.adminSlots = Array.isArray(data && data.slots) ? data.slots : [];
+  } catch (err) {
+    state.adminSlots = [];
+    if (hint) hint.textContent = err.message || 'Gagal memuat slot jam.';
+  }
+  renderAdminSlots();
+}
+
+function resetAdminBooking() {
+  state.adminJam = '';
+  state.adminSlots = [];
+  const dateInput = document.getElementById('order-booking-date');
+  if (dateInput) dateInput.value = '';
+  renderAdminSlots();
+  const hint = document.getElementById('order-slot-hint');
+  if (hint) {
+    hint.textContent =
+      'Pilih tanggal booking untuk melihat slot jam tersedia. Slot yang sudah dibooking pengguna akan terkunci.';
+  }
+}
+
+function isLateOrder(order) {
+  if (!order || !order.tanggal_booking || !order.jam_booking) return false;
+  if (order.status === 'Dibatalkan' || order.status === 'Selesai') return false;
+
+  const deadline = new Date(
+    `${order.tanggal_booking}T${String(order.jam_booking).slice(0, 5)}:00`
+  );
+  if (Number.isNaN(deadline.getTime())) return false;
+  deadline.setMinutes(deadline.getMinutes() + LATE_TOLERANCE_MINUTES);
+  return Date.now() > deadline.getTime();
+}
+
 
 async function addInventoryItem(event) {
   event.preventDefault();
@@ -612,7 +886,7 @@ function renderOrders() {
 
   const rows = pageOrders.map((order) => {
     const statusClass = STATUS_CLASS[order.status] || 'antre';
-    const options = ['Booking', 'Antre', 'Dikerjakan', 'Selesai']
+    const options = ['Booking', 'Antre', 'Dikerjakan', 'Selesai', 'Dibatalkan']
       .map((s) => `<option value="${s}" ${s === order.status ? 'selected' : ''}>${s}</option>`)
       .join('');
     const totalClass = Number(order.total_biaya) > 0 ? '' : 'muted';
@@ -620,6 +894,20 @@ function renderOrders() {
       order.status === 'Booking' && order.booking_date
         ? `Jadwal ${formatDate(order.booking_date)}`
         : `Masuk ${formatDate(order.created_at)}`;
+    const late = isLateOrder(order);
+    const bookingCell =
+      order.tanggal_booking && order.jam_booking
+        ? `<div class="booking-cell">
+             <span class="booking-time">${escapeHtml(String(order.jam_booking).slice(0, 5))}</span>
+             <span class="booking-date">${escapeHtml(order.tanggal_booking)}</span>
+             ${late ? '<span class="late-badge">Telat &gt; 10 Menit - Bisa Dibatalkan</span>' : ''}
+           </div>`
+        : '<span class="muted">-</span>';
+    const cancelLateBtn = late
+      ? `<button type="button" class="btn btn-danger btn-sm" data-action="cancel-late" data-id="${order.id}">
+           Batalkan (Telat)
+         </button>`
+      : '';
     const checkbox =
       order.status === 'Selesai'
         ? `<input type="checkbox" class="order-checkbox" data-id="${order.id}"${
@@ -649,6 +937,7 @@ function renderOrders() {
         <td data-label="Keluhan">
           <div class="keluhan-cell">${order.keluhan ? escapeHtml(order.keluhan) : '-'}</div>
         </td>
+        <td data-label="Booking">${bookingCell}</td>
         <td data-label="Biaya">
           <span class="money ${totalClass}">${formatRupiah(order.total_biaya)}</span>
         </td>
@@ -664,6 +953,7 @@ function renderOrders() {
             <button type="button" class="btn btn-danger btn-sm" data-action="delete" data-id="${order.id}">
               Hapus
             </button>
+            ${cancelLateBtn}
           </div>
         </td>
       </tr>`;
@@ -684,8 +974,7 @@ function renderOrders() {
 
 /* ============================ STATUS & DELETE ============================ */
 
-async function updateStatus(id, status) {
-  const select = document.querySelector(`[data-status-select="${id}"]`);
+async function updateStatus(id, status) {  const select = document.querySelector(`[data-status-select="${id}"]`);
   if (select) select.disabled = true;
   try {
     await api(`/api/orders/${id}/status`, {
@@ -697,6 +986,32 @@ async function updateStatus(id, status) {
   } catch (err) {
     showToast(err.message, 'error');
     await loadOrders();
+  }
+}
+
+async function cancelLateOrder(id) {
+  const order = findOrder(id);
+  if (!order) return;
+
+  const confirmed = window.confirm(
+    `Batalkan booking ${order.kode_tracking} milik ${order.nama_pelanggan} karena terlambat lebih dari 10 menit? Slot jam akan kembali tersedia untuk pelanggan lain.`
+  );
+  if (!confirmed) return;
+
+  try {
+    await api(`/api/orders/${id}/status`, {
+      method: 'PATCH',
+      body: JSON.stringify({
+        status: 'Dibatalkan',
+        catatan_status: 'Dibatalkan admin: terlambat lebih dari 10 menit',
+      }),
+    });
+    showToast(`Booking ${order.kode_tracking} dibatalkan, slot jam kembali tersedia`, 'success');
+    await refreshAll();
+    const dateInput = document.getElementById('order-booking-date');
+    if (dateInput && dateInput.value) await loadAdminSlots();
+  } catch (err) {
+    showToast(err.message, 'error');
   }
 }
 
@@ -1048,16 +1363,46 @@ async function submitOrder(event) {
   const form = event.target;
   const submitBtn = document.getElementById('submit-order');
 
+  const biayaJasa = Math.max(
+    0,
+    Number(document.getElementById('biaya_jasa').value) || 0
+  );
+
+  const bookingDate = document.getElementById('order-booking-date').value;
   const payload = {
     plat_nomor: document.getElementById('plat_nomor').value.trim(),
     nama_pelanggan: document.getElementById('nama_pelanggan').value.trim(),
     tipe_motor: document.getElementById('tipe_motor').value.trim(),
     km_masuk: document.getElementById('km_masuk').value,
     keluhan: document.getElementById('keluhan').value.trim(),
+    biaya_jasa: biayaJasa,
+    tanggal_booking: bookingDate || null,
+    jam_booking: bookingDate ? state.adminJam || null : null,
+    items: state.orderItems.map((item) => ({
+      sparepart_id: item.sparepart_id,
+      qty: item.qty,
+      harga_satuan: item.price,
+    })),
   };
 
   if (!payload.plat_nomor || !payload.nama_pelanggan || !payload.tipe_motor || payload.km_masuk === '') {
     showToast('Lengkapi plat nomor, nama, tipe motor, dan KM masuk', 'error');
+    return;
+  }
+
+  if (bookingDate && !state.adminJam) {
+    showToast('Pilih slot jam booking atau kosongkan tanggal booking', 'error');
+    return;
+  }
+
+  const invalidItem = state.orderItems.find(
+    (item) => !Number.isInteger(item.qty) || item.qty <= 0 || item.qty > item.stock
+  );
+  if (invalidItem) {
+    showToast(
+      `Qty "${invalidItem.name}" tidak valid. Stok tersedia ${invalidItem.stock}.`,
+      'error'
+    );
     return;
   }
 
@@ -1070,6 +1415,7 @@ async function submitOrder(event) {
       body: JSON.stringify(payload),
     });
     form.reset();
+    clearOrderItems();
     state.lastCheckedPlat = '';
     document.getElementById('plat-field').classList.remove('has-autofill');
     document.getElementById('plat-hint').textContent =
@@ -1091,6 +1437,10 @@ function initEvents() {
   form.addEventListener('submit', submitOrder);
   form.addEventListener('reset', () => {
     state.lastCheckedPlat = '';
+    const jasaInput = document.getElementById('biaya_jasa');
+    if (jasaInput) jasaInput.value = '0';
+    clearOrderItems();
+    resetAdminBooking();
     document.getElementById('plat-field').classList.remove('has-autofill');
     document.getElementById('plat-hint').textContent =
       'Pelanggan lama? Nama & tipe motor akan terisi otomatis.';
@@ -1098,6 +1448,45 @@ function initEvents() {
 
   const platInput = document.getElementById('plat_nomor');
   platInput.addEventListener('blur', () => checkVehicle(platInput));
+
+  const addOrderItemBtn = document.getElementById('add-order-item');
+  if (addOrderItemBtn) addOrderItemBtn.addEventListener('click', addOrderItem);
+
+  const orderBookingDate = document.getElementById('order-booking-date');
+  if (orderBookingDate) {
+    orderBookingDate.min = localDateString();
+    orderBookingDate.addEventListener('change', loadAdminSlots);
+  }
+
+  const orderSlots = document.getElementById('order-slots');
+  if (orderSlots) {
+    orderSlots.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-admin-jam]');
+      if (!button || button.disabled) return;
+      state.adminJam = button.dataset.adminJam;
+      renderAdminSlots();
+    });
+  }
+
+  const biayaJasaInput = document.getElementById('biaya_jasa');
+  if (biayaJasaInput) biayaJasaInput.addEventListener('input', updateOrderTotals);
+
+  const orderItemsBody = document.getElementById('order-items-body');
+  if (orderItemsBody) {
+    orderItemsBody.addEventListener('click', (event) => {
+      const button = event.target.closest('[data-remove-order-item]');
+      if (!button) return;
+      removeOrderItem(button.dataset.removeOrderItem);
+    });
+
+    orderItemsBody.addEventListener('change', (event) => {
+      const input = event.target.closest('[data-order-qty]');
+      if (!input) return;
+      updateOrderItemQty(input.dataset.orderQty, input.value);
+    });
+  }
+
+  renderOrderItems();
 
   const searchInput = document.getElementById('search-input');
   searchInput.addEventListener('input', () => {
@@ -1182,6 +1571,8 @@ function initEvents() {
       openModal(button.dataset.id);
     } else if (action === 'delete') {
       deleteOrder(button.dataset.id);
+    } else if (action === 'cancel-late') {
+      cancelLateOrder(button.dataset.id);
     }
   });
 

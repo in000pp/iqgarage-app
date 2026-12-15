@@ -161,8 +161,17 @@
           </div>
 
           <div class="field">
-            <label for="booking-date">Jadwal Kedatangan <span class="req">*</span></label>
-            <input class="input" id="booking-date" type="datetime-local" required />
+            <label for="booking-date">Tanggal Booking <span class="req">*</span></label>
+            <input class="input" id="booking-date" type="date" required />
+          </div>
+
+          <div class="field full">
+            <label>Pilih Slot Jam <span class="req">*</span></label>
+            <div class="slot-picker" id="booking-slots" role="radiogroup" aria-label="Pilih slot jam booking"></div>
+            <span class="hint-text" id="booking-slot-hint">Memuat slot jam tersedia...</span>
+            <div class="booking-warning" id="booking-warning">
+              ⚠️ Perhatian: Harap datang maksimal 10 menit sebelum atau sesudah jam booking. Jika terlambat lebih dari 10 menit tanpa konfirmasi, antrean/slot booking akan otomatis dialihkan atau dibatalkan oleh admin.
+            </div>
           </div>
 
           <div class="field">
@@ -209,8 +218,13 @@
             <div><span>Nama Pelanggan</span><strong id="success-name">-</strong></div>
             <div><span>Paket Oli</span><strong id="success-oil">-</strong></div>
             <div><span>Ban</span><strong id="success-tire">-</strong></div>
-            <div><span>Jadwal Kedatangan</span><strong id="success-date">-</strong></div>
+            <div><span>Tanggal Booking</span><strong id="success-date">-</strong></div>
+            <div><span>Jam Booking</span><strong id="success-time">-</strong></div>
             <div><span>Estimasi Biaya</span><strong id="success-total">Rp 0</strong></div>
+          </div>
+
+          <div class="booking-warning" id="success-warning">
+            ⚠️ Perhatian: Harap datang maksimal 10 menit sebelum atau sesudah jam booking. Jika terlambat lebih dari 10 menit tanpa konfirmasi, antrean/slot booking akan otomatis dialihkan atau dibatalkan oleh admin.
           </div>
 
           <div class="booking-actions">

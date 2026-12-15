@@ -15,13 +15,17 @@ CREATE TABLE IF NOT EXISTS service_orders (
   plat_nomor     TEXT NOT NULL,
   tipe_motor     TEXT NOT NULL,
   km_masuk       INTEGER NOT NULL,
-  keluhan        TEXT,
-  booking_date   TEXT,
-  total_biaya    INTEGER DEFAULT 0,
-  status         TEXT NOT NULL DEFAULT 'Antre'
-                 CHECK (status IN ('Antre', 'Dikerjakan', 'Selesai', 'Booking')),
-  created_at     TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
-  updated_at     TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  keluhan         TEXT,
+  booking_date    TEXT,
+  tanggal_booking TEXT,
+  jam_booking     TEXT,
+  batas_kedatangan TEXT,
+  catatan_status  TEXT,
+  total_biaya     INTEGER DEFAULT 0,
+  status          TEXT NOT NULL DEFAULT 'Antre'
+                  CHECK (status IN ('Antre', 'Dikerjakan', 'Selesai', 'Booking', 'Dibatalkan')),
+  created_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+  updated_at      TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
 );
 
 -- ------------------------------------------------------------
@@ -56,6 +60,7 @@ CREATE TABLE IF NOT EXISTS spareparts (
 -- ------------------------------------------------------------
 CREATE INDEX IF NOT EXISTS idx_orders_status ON service_orders(status);
 CREATE INDEX IF NOT EXISTS idx_orders_created ON service_orders(created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_booking_slot ON service_orders(tanggal_booking, jam_booking);
 CREATE INDEX IF NOT EXISTS idx_items_order ON service_items(order_id);
 
 -- ------------------------------------------------------------

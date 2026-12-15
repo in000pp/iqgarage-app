@@ -2552,6 +2552,211 @@ button.nav-link {
   font-size: 10px;
 }
 
+/* ============================================================
+   NEW ORDER: WAREHOUSE ITEM PICKER
+   ============================================================ */
+
+.order-stock-picker {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px auto;
+  gap: 0.6rem;
+  align-items: center;
+}
+
+.order-item-qty {
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.order-items-wrap {
+  overflow-x: auto;
+  padding: 0 0.65rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.order-items-table {
+  min-width: 640px;
+  margin-bottom: 0;
+}
+
+.order-items-table td {
+  vertical-align: middle;
+}
+
+.order-items-table .qty-inline {
+  width: 72px;
+  padding: 0.4rem 0.5rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.order-cost-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  padding: 0.7rem 0.85rem;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.order-cost-summary .cost-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  font-size: 0.82rem;
+  color: var(--text-soft);
+}
+
+.order-cost-summary .cost-row span:last-child {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.order-cost-summary .cost-row.grand {
+  margin-top: 0.2rem;
+  padding-top: 0.45rem;
+  border-top: 1px dashed var(--border-strong);
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.order-cost-summary .cost-row.grand span:last-child {
+  font-size: 1rem;
+  color: var(--accent);
+}
+
+/* ============================================================
+   BOOKING SLOT PICKER + LATE WARNING
+   ============================================================ */
+
+.slot-picker {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+  margin-top: 0.15rem;
+}
+
+.slot-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.45rem 0.75rem;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+
+.slot-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.slot-btn.selected {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #FFFFFF;
+}
+
+.slot-btn.booked,
+.slot-btn:disabled {
+  cursor: not-allowed;
+  background: var(--surface-2);
+  border-color: var(--border);
+  color: var(--text-soft);
+  opacity: 0.7;
+  text-decoration: line-through;
+}
+
+.slot-btn .slot-tag {
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.05rem 0.3rem;
+  border-radius: 4px;
+  background: #FEE2E2;
+  color: #991B1B;
+  text-decoration: none;
+}
+
+.slot-empty {
+  font-size: 0.8rem;
+  color: var(--text-soft);
+  font-style: italic;
+}
+
+.booking-warning {
+  margin-top: 0.7rem;
+  padding: 0.7rem 0.85rem;
+  border-radius: var(--radius-sm);
+  background: #FEF3C7;
+  border: 1px solid #FDE68A;
+  color: #92400E;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.5;
+}
+
+.booking-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  align-items: flex-start;
+}
+
+.booking-cell .booking-time {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 0.85rem;
+  color: var(--ink);
+}
+
+.booking-cell .booking-date {
+  font-size: 0.72rem;
+  color: var(--text-soft);
+}
+
+.late-badge {
+  display: inline-block;
+  margin-top: 0.2rem;
+  padding: 0.18rem 0.45rem;
+  border-radius: var(--radius-sm);
+  background: #FEE2E2;
+  border: 1px solid #FECACA;
+  color: #991B1B;
+  font-size: 0.66rem;
+  font-weight: 700;
+  line-height: 1.35;
+}
+
+.status-select.s-dibatalkan {
+  background: #F3F4F6;
+  color: #4B5563;
+  border-color: var(--border);
+  text-decoration: line-through;
+}
+
+.badge.status-dibatalkan {
+  background: #F3F4F6;
+  color: #4B5563;
+  border: 1px solid var(--border);
+}
+
 /* Responsive additions */
 @media (max-width: 960px) {
   .inventory-form {
@@ -2559,6 +2764,14 @@ button.nav-link {
   }
 
   .inventory-form-action {
+    grid-column: 1 / -1;
+  }
+
+  .order-stock-picker {
+    grid-template-columns: minmax(0, 1fr) 80px;
+  }
+
+  .order-stock-picker .btn {
     grid-column: 1 / -1;
   }
 }

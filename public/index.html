@@ -115,10 +115,75 @@
                  placeholder="24500" min="0" step="1" required />
         </div>
 
+        <div class="field">
+          <label for="order-booking-date">Tanggal Booking (Opsional)</label>
+          <input class="input" id="order-booking-date" type="date" />
+        </div>
+
+        <div class="field full">
+          <label>Slot Jam Booking</label>
+          <div class="slot-picker" id="order-slots" role="radiogroup" aria-label="Pilih slot jam booking admin"></div>
+          <span class="hint-text" id="order-slot-hint">
+            Pilih tanggal booking untuk melihat slot jam tersedia. Slot yang sudah dibooking pengguna akan terkunci.
+          </span>
+        </div>
+
         <div class="field full">
           <label for="keluhan">Keluhan / Permintaan</label>
           <textarea class="textarea" id="keluhan" name="keluhan" maxlength="1000"
                     placeholder="Contoh: servis rutin, ganti oli mesin, cek rem depan..."></textarea>
+        </div>
+
+        <div class="field full order-stock-field">
+          <label for="order-item-select">Barang dari Stok Gudang</label>
+          <div class="order-stock-picker">
+            <select class="select" id="order-item-select" aria-label="Pilih oli, ban, atau sparepart">
+              <option value="">Memuat data stok...</option>
+            </select>
+            <input class="input order-item-qty" id="order-item-qty" type="number" min="1" step="1"
+                   value="1" aria-label="Jumlah barang" />
+            <button type="button" class="btn btn-primary" id="add-order-item">+ Tambah Item</button>
+          </div>
+          <span class="hint-text" id="order-item-hint">
+            Pilih oli, ban, atau sparepart. Barang dengan stok 0 tidak dapat dipilih.
+          </span>
+        </div>
+
+        <div class="field full">
+          <div class="order-items-wrap">
+            <table class="items-table order-items-table">
+              <thead>
+                <tr>
+                  <th>Barang</th>
+                  <th>Kategori</th>
+                  <th class="right">Harga</th>
+                  <th class="right">Qty</th>
+                  <th class="right">Subtotal</th>
+                  <th class="right">Aksi</th>
+                </tr>
+              </thead>
+              <tbody id="order-items-body"></tbody>
+            </table>
+            <div class="empty-state hidden" id="order-items-empty">
+              <strong>Belum ada barang dipilih</strong>
+              <span>Pilih barang dari stok gudang lalu klik "+ Tambah Item".</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="field">
+          <label for="biaya_jasa">Biaya Jasa (Rp)</label>
+          <input class="input" id="biaya_jasa" name="biaya_jasa" type="number"
+                 min="0" step="1" value="0" placeholder="30000" />
+        </div>
+
+        <div class="field">
+          <label>Ringkasan Biaya</label>
+          <div class="order-cost-summary">
+            <div class="cost-row"><span>Total Barang</span><span id="order-items-total">Rp 0</span></div>
+            <div class="cost-row"><span>Biaya Jasa</span><span id="order-service-total">Rp 0</span></div>
+            <div class="cost-row grand"><span>Total Biaya</span><span id="order-grand-total">Rp 0</span></div>
+          </div>
         </div>
 
         <div class="form-actions">
@@ -153,6 +218,7 @@
           <button type="button" class="filter-chip" data-status="Antre">Antre</button>
           <button type="button" class="filter-chip" data-status="Dikerjakan">Dikerjakan</button>
           <button type="button" class="filter-chip" data-status="Selesai">Selesai</button>
+          <button type="button" class="filter-chip" data-status="Dibatalkan">Dibatalkan</button>
         </div>
         <div class="toolbar-actions">
           <button type="button" class="btn btn-outline-danger btn-sm" id="bulk-delete-btn" disabled>
@@ -177,6 +243,7 @@
               <th>Kendaraan</th>
               <th>KM Masuk</th>
               <th>Keluhan</th>
+              <th>Booking</th>
               <th>Biaya</th>
               <th>Status</th>
               <th>Aksi</th>

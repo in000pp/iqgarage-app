@@ -78,8 +78,92 @@ const pool = {
   getConnection: async () => createConnection(),
 };
 
-const VALID_STATUS = ['Antre', 'Dikerjakan', 'Selesai', 'Booking'];
+const VALID_STATUS = ['Antre', 'Dikerjakan', 'Selesai', 'Booking', 'Dibatalkan'];
 const VALID_CATEGORIES = ['Oli', 'Sparepart', 'Jasa'];
+
+/* ============================ BOOKING SLOTS ============================ */
+
+const OPERATING_HOURS = { start: 8, end: 17 };
+const LATE_TOLERANCE_MINUTES = 10;
+const BOOKING_SLOTS = Array.from(
+  { length: OPERATING_HOURS.end - OPERATING_HOURS.start + 1 },
+  (_, index) => `${String(OPERATING_HOURS.start + index).padStart(2, '0')}:00`
+);
+
+function padNumber(value) {
+  return String(value).padStart(2, '0');
+}
+
+function localDateString(date = new Date()) {
+  return `${date.getFullYear()}-${padNumber(date.getMonth() + 1)}-${padNumber(date.getDate())}`;
+}
+
+function isValidDateString(value) {
+  const raw = String(value ?? '').trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(raw)) return false;
+  const parsed = new Date(`${raw}T00:00:00`);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return localDateString(parsed) === raw;
+}
+
+function extractBookingDate(value) {
+  const raw = String(value ?? '').trim().replace('T', ' ');
+  if (!raw) return '';
+  return /^\d{4}-\d{2}-\d{2}/.test(raw) ? raw.slice(0, 10) : '';
+}
+
+function extractBookingTime(value) {
+  const raw = String(value ?? '').trim();
+  if (!raw) return '';
+  const withDate = raw.match(/(?:T|\s)(\d{1,2}):(\d{2})/);
+  if (withDate) return `${padNumber(withDate[1])}:${withDate[2]}`;
+  const timeOnly = raw.match(/^(\d{1,2}):(\d{2})/);
+  if (timeOnly) return `${padNumber(timeOnly[1])}:${timeOnly[2]}`;
+  return '';
+}
+
+function normalizeSlotTime(value) {
+  return String(value ?? '').trim().slice(0, 5);
+}
+
+function computeArrivalDeadline(tanggal, jam) {
+  if (!tanggal || !jam) return null;
+  const deadline = new Date(`${tanggal}T${jam}:00`);
+  if (Number.isNaN(deadline.getTime())) return null;
+  deadline.setMinutes(deadline.getMinutes() + LATE_TOLERANCE_MINUTES);
+  return `${localDateString(deadline)} ${padNumber(deadline.getHours())}:${padNumber(
+    deadline.getMinutes()
+  )}:00`;
+}
+
+function validateBookingSlot(tanggal, jam) {
+  if (!tanggal && !jam) return null;
+  if (!tanggal || !jam) {
+    return 'Tanggal dan slot jam booking wajib dipilih bersama.';
+  }
+  if (!isValidDateString(tanggal)) {
+    return 'Tanggal booking tidak valid.';
+  }
+  if (!BOOKING_SLOTS.includes(jam)) {
+    return 'Slot jam booking tidak valid.';
+  }
+  return null;
+}
+
+async function findSlotConflict(tanggal, jam, executor = pool, excludeId = null) {
+  const params = [tanggal, jam];
+  let sql = `SELECT id FROM service_orders
+             WHERE tanggal_booking = ?
+               AND substr(jam_booking, 1, 5) = ?
+               AND status NOT IN ('Dibatalkan', 'Selesai')`;
+  if (excludeId !== null && excludeId !== undefined) {
+    sql += ' AND id <> ?';
+    params.push(excludeId);
+  }
+  sql += ' LIMIT 1';
+  const [rows] = await executor.query(sql, params);
+  return rows.length > 0;
+}
 
 function normalizeCategory(value) {
   const raw = String(value ?? '').trim();
@@ -104,21 +188,215 @@ function ensureColumns(table, columns) {
   }
 }
 
+const SERVICE_ORDERS_TABLE_SQL = `
+  CREATE TABLE service_orders (
+    id               INTEGER PRIMARY KEY AUTOINCREMENT,
+    kode_tracking    TEXT UNIQUE NOT NULL,
+    nama_pelanggan   TEXT NOT NULL,
+    plat_nomor       TEXT NOT NULL,
+    tipe_motor       TEXT NOT NULL,
+    km_masuk         INTEGER NOT NULL,
+    keluhan          TEXT,
+    booking_date     TEXT,
+    tanggal_booking  TEXT,
+    jam_booking      TEXT,
+    batas_kedatangan TEXT,
+    catatan_status   TEXT,
+    total_biaya      INTEGER DEFAULT 0,
+    status           TEXT NOT NULL DEFAULT 'Antre'
+                     CHECK (status IN ('Antre', 'Dikerjakan', 'Selesai', 'Booking', 'Dibatalkan')),
+    created_at       TEXT NOT NULL DEFAULT (datetime('now', 'localtime')),
+    updated_at       TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+  );
+`;
+
+function migrateServiceOrdersStatusCheck() {
+  const tableRow = db
+    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'service_orders'")
+    .get();
+
+  if (!tableRow || !tableRow.sql || /Dibatalkan/i.test(tableRow.sql)) {
+    return;
+  }
+
+  // SQLite tidak bisa mengubah CHECK constraint lewat ALTER TABLE, jadi tabel
+  // dibangun ulang tanpa menghapus data lama.
+  const existingColumns = new Set(
+    db
+      .prepare('PRAGMA table_info(service_orders)')
+      .all()
+      .map((col) => col.name)
+  );
+  const copyColumns = [
+    'id',
+    'kode_tracking',
+    'nama_pelanggan',
+    'plat_nomor',
+    'tipe_motor',
+    'km_masuk',
+    'keluhan',
+    'booking_date',
+    'tanggal_booking',
+    'jam_booking',
+    'batas_kedatangan',
+    'catatan_status',
+    'total_biaya',
+    'status',
+    'created_at',
+    'updated_at',
+  ].filter((column) => existingColumns.has(column));
+  const columnList = copyColumns.join(', ');
+  const legacyTable = 'service_orders_legacy_migration';
+
+  db.pragma('foreign_keys = OFF');
+  // Cegah SQLite menulis ulang referensi foreign key di tabel lain
+  // (mis. service_items) agar tetap menunjuk ke service_orders yang baru.
+  db.pragma('legacy_alter_table = ON');
+  try {
+    db.exec('BEGIN');
+    db.exec(`ALTER TABLE service_orders RENAME TO ${legacyTable}`);
+    db.exec(SERVICE_ORDERS_TABLE_SQL);
+    db.exec(
+      `INSERT INTO service_orders (${columnList})
+       SELECT ${columnList} FROM ${legacyTable}`
+    );
+    db.exec(`DROP TABLE ${legacyTable}`);
+    db.exec('COMMIT');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackErr) {
+      /* abaikan rollback yang gagal */
+    }
+    throw err;
+  } finally {
+    db.pragma('legacy_alter_table = OFF');
+    db.pragma('foreign_keys = ON');
+  }
+}
+
+/*
+ * Perbaikan untuk database yang sempat rusak akibat migrasi lama: foreign key
+ * service_items bisa menunjuk ke tabel sementara yang sudah dihapus. Fungsi ini
+ * membangun ulang service_items dengan relasi yang benar tanpa kehilangan data.
+ */
+function repairServiceItemsForeignKey() {
+  const fks = db.prepare('PRAGMA foreign_key_list(service_items)').all();
+  if (fks.length === 0) return;
+
+  const hasBrokenReference = fks.some((fk) => {
+    const target = db
+      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
+      .get(fk.table);
+    return !target;
+  });
+  if (!hasBrokenReference) return;
+
+  const existingColumns = db
+    .prepare('PRAGMA table_info(service_items)')
+    .all()
+    .map((col) => col.name);
+  const copyColumns = ['id', 'order_id', 'nama_item', 'harga', 'qty', 'sparepart_id'].filter(
+    (column) => existingColumns.includes(column)
+  );
+  const columnList = copyColumns.join(', ');
+  const legacyTable = 'service_items_fk_repair';
+
+  db.pragma('foreign_keys = OFF');
+  try {
+    db.exec('BEGIN');
+    db.exec(`ALTER TABLE service_items RENAME TO ${legacyTable}`);
+    db.exec(`
+      CREATE TABLE service_items (
+        id           INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id     INTEGER NOT NULL,
+        nama_item    TEXT NOT NULL,
+        harga        INTEGER NOT NULL,
+        qty          INTEGER NOT NULL DEFAULT 1,
+        sparepart_id INTEGER,
+        CONSTRAINT fk_items_order
+          FOREIGN KEY (order_id) REFERENCES service_orders(id)
+          ON DELETE CASCADE
+          ON UPDATE CASCADE
+      );
+    `);
+    db.exec(
+      `INSERT INTO service_items (${columnList})
+       SELECT ${columnList} FROM ${legacyTable}`
+    );
+    db.exec(`DROP TABLE ${legacyTable}`);
+    db.exec('COMMIT');
+    console.log('Relasi foreign key service_items diperbaiki.');
+  } catch (err) {
+    try {
+      db.exec('ROLLBACK');
+    } catch (rollbackErr) {
+      /* abaikan rollback yang gagal */
+    }
+    throw err;
+  } finally {
+    db.pragma('foreign_keys = ON');
+  }
+}
+
 async function initDatabase() {
   // Buat tabel service_orders, service_items, spareparts + 3 data contoh
   // dari database.sql (idempotent, aman dijalankan berulang).
-  if (fs.existsSync(SCHEMA_FILE)) {
-    db.exec(fs.readFileSync(SCHEMA_FILE, 'utf8'));
+  const schemaSql = fs.existsSync(SCHEMA_FILE) ? fs.readFileSync(SCHEMA_FILE, 'utf8') : '';
+  if (schemaSql) {
+    // Database lama bisa saja belum punya kolom booking sehingga index pada
+    // database.sql gagal dibuat. Abaikan dulu, kolom akan ditambahkan di bawah
+    // lalu skema dijalankan ulang.
+    try {
+      db.exec(schemaSql);
+    } catch (err) {
+      console.warn('Skema awal belum lengkap, melanjutkan migrasi:', err.message);
+    }
   }
 
   // Kompatibilitas untuk file database lama yang belum punya kolom baru.
   ensureColumns('service_orders', {
     booking_date: 'TEXT',
+    tanggal_booking: 'TEXT',
+    jam_booking: 'TEXT',
+    batas_kedatangan: 'TEXT',
+    catatan_status: 'TEXT',
   });
   ensureColumns('service_items', {
     sparepart_id: 'INTEGER',
     qty: 'INTEGER NOT NULL DEFAULT 1',
   });
+
+  // Pulihkan relasi foreign key service_items bila database lama sempat rusak.
+  repairServiceItemsForeignKey();
+
+  // Izinkan status "Dibatalkan" pada database lama.
+  migrateServiceOrdersStatusCheck();
+
+  // Pastikan index & trigger tetap ada setelah tabel dibangun ulang.
+  if (schemaSql) {
+    db.exec(schemaSql);
+  }
+
+  // Lengkapi data booking lama yang hanya punya booking_date.
+  db.exec(`
+    UPDATE service_orders
+    SET tanggal_booking = substr(replace(booking_date, 'T', ' '), 1, 10),
+        jam_booking = substr(replace(booking_date, 'T', ' '), 12, 5)
+    WHERE (tanggal_booking IS NULL OR tanggal_booking = '')
+      AND booking_date IS NOT NULL
+      AND length(replace(booking_date, 'T', ' ')) >= 16
+  `);
+
+  db.exec(`
+    UPDATE service_orders
+    SET batas_kedatangan = datetime(tanggal_booking || ' ' || jam_booking, '+10 minutes')
+    WHERE (batas_kedatangan IS NULL OR batas_kedatangan = '')
+      AND tanggal_booking IS NOT NULL
+      AND tanggal_booking <> ''
+      AND jam_booking IS NOT NULL
+      AND jam_booking <> ''
+  `);
 
   const [seedCheck] = await pool.query('SELECT COUNT(*) AS total FROM spareparts');
   if (Number(seedCheck[0].total) === 0) {
@@ -195,6 +473,56 @@ async function getOrderWithItems(orderId) {
 }
 
 /* ============================ ROUTES ============================ */
+
+// GET daftar slot jam booking untuk tanggal tertentu
+app.get('/api/slots', async (req, res) => {
+  try {
+    const tanggal = String(req.query.tanggal || '').trim() || localDateString();
+    if (!isValidDateString(tanggal)) {
+      return res.status(400).json({ message: 'Format tanggal harus YYYY-MM-DD' });
+    }
+
+    const [rows] = await pool.query(
+      `SELECT id, kode_tracking, jam_booking
+       FROM service_orders
+       WHERE tanggal_booking = ?
+         AND jam_booking IS NOT NULL
+         AND jam_booking <> ''
+         AND status NOT IN ('Dibatalkan', 'Selesai')
+       ORDER BY jam_booking ASC`,
+      [tanggal]
+    );
+
+    const booked = new Map();
+    for (const row of rows) {
+      const jam = normalizeSlotTime(row.jam_booking);
+      if (!booked.has(jam)) booked.set(jam, row);
+    }
+
+    const slots = BOOKING_SLOTS.map((jam) => {
+      const order = booked.get(jam);
+      return {
+        jam,
+        status: order ? 'Penuh / Sudah Dibooking' : 'Tersedia',
+        tersedia: !order,
+        kode_tracking: order ? order.kode_tracking : null,
+      };
+    });
+
+    res.json({
+      tanggal,
+      jam_operasional: {
+        buka: BOOKING_SLOTS[0],
+        tutup: BOOKING_SLOTS[BOOKING_SLOTS.length - 1],
+      },
+      toleransi_menit: LATE_TOLERANCE_MINUTES,
+      slots,
+    });
+  } catch (err) {
+    console.error('GET /api/slots', err);
+    res.status(500).json({ message: 'Gagal mengambil slot booking', error: err.message });
+  }
+});
 
 // GET semua order (filter status & search)
 app.get('/api/orders', async (req, res) => {
@@ -460,10 +788,19 @@ app.put('/api/spareparts/:id/restock', async (req, res) => {
   }
 });
 
-// POST buat order baru
+// POST buat order baru (beserta item gudang & pengurangan stok otomatis)
 app.post('/api/orders', async (req, res) => {
+  const conn = await pool.getConnection();
   try {
-    const { nama_pelanggan, plat_nomor, tipe_motor, km_masuk, keluhan } = req.body;
+    const body = req.body || {};
+    const { nama_pelanggan, plat_nomor, tipe_motor, km_masuk, keluhan } = body;
+
+    const tanggalBooking = extractBookingDate(
+      body.tanggal_booking ?? body.tanggalBooking ?? body.booking_date
+    );
+    const jamBooking = extractBookingTime(
+      body.jam_booking ?? body.jamBooking ?? body.booking_date
+    );
 
     if (!nama_pelanggan || !plat_nomor || !tipe_motor || km_masuk === undefined || km_masuk === null) {
       return res.status(400).json({
@@ -476,12 +813,82 @@ app.post('/api/orders', async (req, res) => {
       return res.status(400).json({ message: 'KM masuk harus berupa angka valid' });
     }
 
-    const kode = await generateTrackingCode();
+    const bookingSlotError = validateBookingSlot(tanggalBooking, jamBooking);
+    if (bookingSlotError) {
+      return res.status(400).json({ message: bookingSlotError });
+    }
 
-    const [result] = await pool.query(
+    const rawItems = Array.isArray(body.items)
+      ? body.items
+      : Array.isArray(body.spareparts)
+        ? body.spareparts
+        : [];
+
+    const itemMap = new Map();
+    for (const raw of rawItems) {
+      const entry = raw || {};
+      const sparepartId = parseInt(entry.sparepart_id ?? entry.sparepartId ?? entry.id, 10);
+      const qty = parseInt(entry.qty ?? entry.quantity, 10);
+
+      if (!Number.isInteger(sparepartId) || sparepartId <= 0) {
+        return res.status(400).json({ message: 'Barang gudang yang dipilih tidak valid' });
+      }
+      if (!Number.isInteger(qty) || qty <= 0) {
+        return res.status(400).json({ message: 'Jumlah (qty) barang harus lebih dari 0' });
+      }
+
+      let hargaSatuan = null;
+      const rawPrice = entry.harga_satuan ?? entry.harga ?? entry.price;
+      if (rawPrice !== undefined && rawPrice !== null && rawPrice !== '') {
+        hargaSatuan = parseInt(rawPrice, 10);
+        if (!Number.isInteger(hargaSatuan) || hargaSatuan < 0) {
+          return res.status(400).json({ message: 'Harga satuan barang tidak valid' });
+        }
+      }
+
+      const existing = itemMap.get(sparepartId);
+      if (existing) {
+        existing.qty += qty;
+        if (existing.hargaSatuan === null) existing.hargaSatuan = hargaSatuan;
+      } else {
+        itemMap.set(sparepartId, { sparepartId, qty, hargaSatuan });
+      }
+    }
+
+    let biayaJasa = 0;
+    const rawJasa = body.biaya_jasa ?? body.jasa_fee ?? body.jasa;
+    if (rawJasa !== undefined && rawJasa !== null && rawJasa !== '') {
+      biayaJasa = parseInt(rawJasa, 10);
+      if (!Number.isInteger(biayaJasa) || biayaJasa < 0) {
+        return res.status(400).json({ message: 'Biaya jasa harus berupa angka valid' });
+      }
+    }
+
+    const jasaName = body.jasa_nama ? String(body.jasa_nama).trim() : 'Jasa Servis';
+    const kode = await generateTrackingCode();
+    const hasBookingSlot = Boolean(tanggalBooking && jamBooking);
+    const orderStatus = hasBookingSlot ? 'Booking' : 'Antre';
+    const bookingDateCombined = hasBookingSlot ? `${tanggalBooking} ${jamBooking}` : null;
+    const batasKedatangan = hasBookingSlot
+      ? computeArrivalDeadline(tanggalBooking, jamBooking)
+      : null;
+    const catatanStatus = hasBookingSlot ? 'Menunggu kedatangan pelanggan' : null;
+
+    await conn.beginTransaction();
+
+    if (hasBookingSlot && (await findSlotConflict(tanggalBooking, jamBooking, conn))) {
+      await conn.rollback();
+      return res.status(409).json({
+        message: 'Maaf, slot jam tersebut baru saja dibooking pelanggan lain.',
+      });
+    }
+
+    const [result] = await conn.query(
       `INSERT INTO service_orders
-        (kode_tracking, nama_pelanggan, plat_nomor, tipe_motor, km_masuk, keluhan, total_biaya, status)
-       VALUES (?, ?, ?, ?, ?, ?, 0, 'Antre')`,
+        (kode_tracking, nama_pelanggan, plat_nomor, tipe_motor, km_masuk, keluhan,
+         booking_date, tanggal_booking, jam_booking, batas_kedatangan, catatan_status,
+         total_biaya, status)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
       [
         kode,
         String(nama_pelanggan).trim(),
@@ -489,14 +896,76 @@ app.post('/api/orders', async (req, res) => {
         String(tipe_motor).trim(),
         km,
         keluhan ? String(keluhan).trim() : null,
+        bookingDateCombined,
+        tanggalBooking || null,
+        jamBooking || null,
+        batasKedatangan,
+        catatanStatus,
+        orderStatus,
       ]
     );
 
-    const order = await getOrderWithItems(result.insertId);
+    const orderId = result.insertId;
+
+    for (const item of itemMap.values()) {
+      const [spRows] = await conn.query(
+        'SELECT id, name, price, stock FROM spareparts WHERE id = ?',
+        [item.sparepartId]
+      );
+
+      if (spRows.length === 0) {
+        await conn.rollback();
+        return res.status(400).json({
+          message: `Barang dengan ID ${item.sparepartId} tidak ditemukan di gudang`,
+        });
+      }
+
+      const sparepart = spRows[0];
+      const stock = Number(sparepart.stock) || 0;
+
+      if (stock < item.qty) {
+        await conn.rollback();
+        return res.status(400).json({
+          error: 'Stok sparepart tidak mencukupi',
+          message: `Stok "${sparepart.name}" tidak mencukupi. Tersedia ${stock}, diminta ${item.qty}.`,
+        });
+      }
+
+      const price =
+        item.hargaSatuan === null ? Number(sparepart.price) || 0 : item.hargaSatuan;
+
+      await conn.query('UPDATE spareparts SET stock = stock - ? WHERE id = ?', [
+        item.qty,
+        item.sparepartId,
+      ]);
+      await conn.query(
+        'INSERT INTO service_items (order_id, nama_item, harga, qty, sparepart_id) VALUES (?, ?, ?, ?, ?)',
+        [orderId, sparepart.name, price, item.qty, item.sparepartId]
+      );
+    }
+
+    if (biayaJasa > 0) {
+      await conn.query(
+        'INSERT INTO service_items (order_id, nama_item, harga, qty, sparepart_id) VALUES (?, ?, ?, 1, NULL)',
+        [orderId, jasaName || 'Jasa Servis', biayaJasa]
+      );
+    }
+
+    await recalculateTotal(orderId, conn);
+    await conn.commit();
+
+    const order = await getOrderWithItems(orderId);
     res.status(201).json(order);
   } catch (err) {
+    try {
+      await conn.rollback();
+    } catch (rollbackErr) {
+      /* abaikan rollback yang gagal */
+    }
     console.error('POST /api/orders', err);
     res.status(500).json({ message: 'Gagal membuat order servis', error: err.message });
+  } finally {
+    conn.release();
   }
 });
 
@@ -508,32 +977,62 @@ app.post('/api/bookings', async (req, res) => {
     const customerName = String(body.customer_name ?? body.nama_pelanggan ?? '').trim();
     const plateNumber = String(body.plate_number ?? body.plat_nomor ?? '').trim();
     const vehicleType = String(body.vehicle_type ?? body.tipe_motor ?? '').trim();
-    const bookingDate = body.booking_date ? String(body.booking_date).trim() : '';
+    const tanggalBooking = extractBookingDate(
+      body.tanggal_booking ?? body.tanggalBooking ?? body.booking_date
+    );
+    const jamBooking = extractBookingTime(
+      body.jam_booking ?? body.jamBooking ?? body.booking_date
+    );
     const complaint = body.complaint ?? body.keluhan ?? null;
     const oilIdRaw = body.oil_id ?? body.oilId;
     const tireIdRaw = body.tire_id ?? body.tireId;
 
-    if (!customerName || !plateNumber || !vehicleType || !bookingDate) {
+    if (!customerName || !plateNumber || !vehicleType) {
       return res.status(400).json({
-        message: 'Nama pelanggan, plat nomor, tipe motor, dan jadwal kedatangan wajib diisi',
+        message: 'Nama pelanggan, plat nomor, dan tipe motor wajib diisi',
+      });
+    }
+
+    const bookingSlotError = validateBookingSlot(tanggalBooking, jamBooking);
+    if (bookingSlotError) {
+      return res.status(400).json({ message: bookingSlotError });
+    }
+    if (!tanggalBooking || !jamBooking) {
+      return res.status(400).json({
+        message: 'Tanggal dan slot jam booking wajib diisi',
       });
     }
 
     const kode = await generateTrackingCode();
+    const bookingDateCombined = `${tanggalBooking} ${jamBooking}`;
+    const batasKedatangan = computeArrivalDeadline(tanggalBooking, jamBooking);
 
     await conn.beginTransaction();
 
+    if (await findSlotConflict(tanggalBooking, jamBooking, conn)) {
+      await conn.rollback();
+      return res.status(409).json({
+        message: 'Maaf, slot jam tersebut baru saja dibooking pelanggan lain.',
+      });
+    }
+
     const [result] = await conn.query(
       `INSERT INTO service_orders
-        (kode_tracking, nama_pelanggan, plat_nomor, tipe_motor, km_masuk, keluhan, booking_date, total_biaya, status)
-       VALUES (?, ?, ?, ?, 0, ?, ?, 0, 'Booking')`,
+        (kode_tracking, nama_pelanggan, plat_nomor, tipe_motor, km_masuk, keluhan,
+         booking_date, tanggal_booking, jam_booking, batas_kedatangan, catatan_status,
+         total_biaya, status)
+       VALUES (?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, 0, 'Booking')`,
       [
         kode,
         customerName,
         formatPlat(plateNumber),
         vehicleType,
         complaint ? String(complaint).trim() : null,
-        bookingDate,
+        bookingDateCombined,
+        tanggalBooking,
+        jamBooking,
+        batasKedatangan,
+        'Menunggu kedatangan pelanggan',
       ]
     );
 
@@ -628,13 +1127,20 @@ app.post('/api/bookings', async (req, res) => {
 app.patch('/api/orders/:id/status', async (req, res) => {
   try {
     const { id } = req.params;
-    const { status } = req.body;
+    const { status, catatan_status } = req.body || {};
 
     if (!VALID_STATUS.includes(status)) {
       return res.status(400).json({ message: 'Status tidak valid' });
     }
 
-    const [result] = await pool.query('UPDATE service_orders SET status = ? WHERE id = ?', [status, id]);
+    const [result] =
+      catatan_status === undefined
+        ? await pool.query('UPDATE service_orders SET status = ? WHERE id = ?', [status, id])
+        : await pool.query(
+            'UPDATE service_orders SET status = ?, catatan_status = ? WHERE id = ?',
+            [status, String(catatan_status || '').trim() || null, id]
+          );
+
     if (result.affectedRows === 0) {
       return res.status(404).json({ message: 'Order tidak ditemukan' });
     }
@@ -647,22 +1153,53 @@ app.patch('/api/orders/:id/status', async (req, res) => {
   }
 });
 
-// DELETE hapus order
+// DELETE hapus order (mengembalikan stok barang yang terpakai)
 app.delete('/api/orders/:id', async (req, res) => {
+  const conn = await pool.getConnection();
   try {
-    const { id } = req.params;
-    const [result] = await pool.query('DELETE FROM service_orders WHERE id = ?', [id]);
-    if (result.affectedRows === 0) {
+    const id = parseInt(req.params.id, 10);
+    if (!Number.isInteger(id) || id <= 0) {
+      return res.status(400).json({ message: 'ID order tidak valid' });
+    }
+
+    const [orderRows] = await conn.query('SELECT id FROM service_orders WHERE id = ?', [id]);
+    if (orderRows.length === 0) {
       return res.status(404).json({ message: 'Order tidak ditemukan' });
     }
+
+    await conn.beginTransaction();
+
+    const [items] = await conn.query(
+      'SELECT sparepart_id, qty FROM service_items WHERE order_id = ? AND sparepart_id IS NOT NULL',
+      [id]
+    );
+
+    for (const item of items) {
+      await conn.query('UPDATE spareparts SET stock = stock + ? WHERE id = ?', [
+        Number(item.qty) || 1,
+        item.sparepart_id,
+      ]);
+    }
+
+    await conn.query('DELETE FROM service_items WHERE order_id = ?', [id]);
+    await conn.query('DELETE FROM service_orders WHERE id = ?', [id]);
+    await conn.commit();
+
     res.json({ message: 'Order berhasil dihapus' });
   } catch (err) {
+    try {
+      await conn.rollback();
+    } catch (rollbackErr) {
+      /* abaikan rollback yang gagal */
+    }
     console.error('DELETE order', err);
     res.status(500).json({ message: 'Gagal menghapus order', error: err.message });
+  } finally {
+    conn.release();
   }
 });
 
-// POST hapus banyak order sekaligus (bulk delete)
+// POST hapus banyak order sekaligus (bulk delete + kembalikan stok)
 app.post('/api/orders/bulk-delete', async (req, res) => {
   const conn = await pool.getConnection();
   try {
@@ -684,6 +1221,28 @@ app.post('/api/orders/bulk-delete', async (req, res) => {
     const placeholders = ids.map(() => '?').join(',');
 
     await conn.beginTransaction();
+
+    const [items] = await conn.query(
+      `SELECT sparepart_id, qty FROM service_items
+       WHERE order_id IN (${placeholders}) AND sparepart_id IS NOT NULL`,
+      ids
+    );
+
+    const restoreMap = new Map();
+    for (const item of items) {
+      const sparepartId = Number(item.sparepart_id);
+      if (!Number.isInteger(sparepartId) || sparepartId <= 0) continue;
+      const qty = Number(item.qty) || 1;
+      restoreMap.set(sparepartId, (restoreMap.get(sparepartId) || 0) + qty);
+    }
+
+    for (const [sparepartId, qty] of restoreMap) {
+      await conn.query('UPDATE spareparts SET stock = stock + ? WHERE id = ?', [
+        qty,
+        sparepartId,
+      ]);
+    }
+
     await conn.query(`DELETE FROM service_items WHERE order_id IN (${placeholders})`, ids);
     const [result] = await conn.query(
       `DELETE FROM service_orders WHERE id IN (${placeholders})`,
