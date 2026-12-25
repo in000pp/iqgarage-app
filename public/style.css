@@ -70,7 +70,9 @@
   --status-booking-solid: #B45309;
 }
 
-* {
+*,
+*::before,
+*::after {
   margin: 0;
   padding: 0;
   box-sizing: border-box;
@@ -78,6 +80,7 @@
 
 html {
   scroll-behavior: smooth;
+  overflow-x: hidden;
 }
 
 body {
@@ -86,6 +89,8 @@ body {
   color: var(--text);
   line-height: 1.55;
   min-height: 100vh;
+  max-width: 100%;
+  overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
   text-rendering: optimizeLegibility;
 }
@@ -1826,7 +1831,7 @@ button.nav-link {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .navbar-inner {
     flex-wrap: wrap;
   }
@@ -1871,17 +1876,27 @@ button.nav-link {
 
   .search-box {
     min-width: 0;
+    width: 100%;
+    max-width: 100%;
+  }
+
+  .search-box .input {
+    width: 100%;
+    max-width: 100%;
   }
 
   .status-filters {
     justify-content: flex-start;
-    overflow-x: auto;
-    padding-bottom: 2px;
-    flex-wrap: nowrap;
+    overflow-x: visible;
+    padding-bottom: 0;
+    flex-wrap: wrap;
+    width: 100%;
   }
 
   .toolbar-actions {
     margin-left: 0;
+    width: 100%;
+    flex-wrap: wrap;
   }
 
   .toolbar-actions .btn {
@@ -1992,6 +2007,27 @@ button.nav-link {
 @media (max-width: 520px) {
   .stats-grid {
     grid-template-columns: 1fr;
+  }
+
+  .toolbar-actions {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 0.5rem;
+  }
+
+  .toolbar-actions .btn {
+    width: 100%;
+    flex: 1 1 100%;
+    white-space: normal;
+  }
+
+  .modal-actions {
+    flex-wrap: wrap;
+  }
+
+  .modal-actions .btn {
+    flex: 1 1 100%;
+    white-space: normal;
   }
 
   .utility-inner {
@@ -2831,7 +2867,7 @@ button.nav-link {
   }
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .inventory-form {
     grid-template-columns: 1fr;
   }
@@ -2928,8 +2964,8 @@ button.nav-link {
   padding: 0.85rem 1.5rem;
   border: 1px solid transparent;
   border-radius: 12px;
-  background: #F1F5F9;
-  color: #475569;
+  background: #F4F4F5;
+  color: #52525B;
   font-family: var(--font-body);
   font-size: 16px;
   font-weight: 700;
@@ -2947,8 +2983,8 @@ button.nav-link {
 }
 
 .admin-tab:hover {
-  background: #E2E8F0;
-  color: #334155;
+  background: #E4E4E7;
+  color: #27272A;
 }
 
 .admin-tab.active {
@@ -2967,24 +3003,125 @@ button.nav-link {
   animation: fadeUp 0.25s ease both;
 }
 
-@media (max-width: 720px) {
+@media (max-width: 768px) {
   .admin-tabs {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    max-width: 100%;
     padding: 0.5rem;
     gap: 0.5rem;
     border-radius: 14px;
+    overflow-x: visible;
+    scrollbar-width: auto;
   }
 
   .admin-tab {
     flex: 0 0 auto;
+    width: 100%;
+    min-width: 0;
     min-height: 52px;
-    padding: 0.75rem 1.1rem;
+    padding: 0.75rem 1rem;
     font-size: 15px;
     gap: 0.5rem;
+    justify-content: flex-start;
+    text-align: left;
+    white-space: normal;
   }
 
   .admin-tab-icon {
     width: 19px;
     height: 19px;
+  }
+
+  .admin-tab-label {
+    min-width: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+}
+
+@media (max-width: 768px) {
+  .orders-table tbody td {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .orders-table tbody td.check-col {
+    width: 100%;
+    padding: 0.5rem 0.9rem;
+    justify-content: space-between;
+  }
+
+  .inventory-toolbar {
+    justify-content: stretch;
+    width: 100%;
+  }
+
+  .inventory-filter-field {
+    min-width: 0;
+    width: 100%;
+  }
+
+  .table-wrap .inventory-table {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .inventory-table tbody tr {
+    padding: 0.3rem 0;
+  }
+
+  .inventory-table tbody td,
+  .inventory-table tbody td.row-num {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    width: 100%;
+    min-width: 0;
+    padding: 0.5rem 0.9rem;
+    text-align: right;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .inventory-table tbody td::before {
+    flex: 0 0 auto;
+    text-align: left;
+  }
+
+  .inventory-table tbody td > * {
+    min-width: 0;
+    max-width: 100%;
+  }
+
+  .inventory-table .inventory-name {
+    flex: 0 1 auto;
+    text-align: right;
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+
+  .inventory-table tbody td.actions-cell {
+    flex-direction: column;
+    align-items: stretch;
+    justify-content: flex-start;
+    gap: 0.5rem;
+    text-align: left;
+  }
+
+  .inventory-table .row-actions {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.4rem;
+    width: 100%;
+  }
+
+  .inventory-table .row-actions .btn {
+    width: 100%;
+    flex: none;
+    white-space: normal;
   }
 }
 
