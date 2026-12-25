@@ -16,12 +16,15 @@
   "author": "",
   "license": "MIT",
   "dependencies": {
-    "@libsql/client": "^0.18.0",
+    "better-sqlite3": "^13.2.0",
     "cors": "^2.8.5",
     "dotenv": "^16.4.5",
     "express": "^4.19.2"
   },
   "engines": {
     "node": ">=22"
+  },
+  "allowScripts": {
+    "better-sqlite3": false
   }
 }
