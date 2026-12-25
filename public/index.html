@@ -80,8 +80,42 @@
       </article>
     </section>
 
+    <!-- ================= ADMIN TAB NAVIGATION ================= -->
+    <nav class="admin-tabs" id="admin-tabs" role="tablist" aria-label="Navigasi halaman admin">
+      <button type="button" class="admin-tab active" id="tab-order" role="tab"
+              aria-selected="true" aria-controls="order-form-panel" data-tab-target="order" tabindex="0">
+        <svg class="admin-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9"></circle>
+          <path d="M12 8v8M8 12h8"></path>
+        </svg>
+        <span class="admin-tab-label">Pendaftaran Servis Baru</span>
+      </button>
+      <button type="button" class="admin-tab" id="tab-orders" role="tab"
+              aria-selected="false" aria-controls="orders-panel" data-tab-target="orders" tabindex="-1">
+        <svg class="admin-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M9 5h6a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V9"></path>
+          <path d="M9 3h6v4H9z"></path>
+          <path d="M9 12h6M9 16h4"></path>
+        </svg>
+        <span class="admin-tab-label">Daftar Order Servis</span>
+      </button>
+      <button type="button" class="admin-tab" id="tab-inventory" role="tab"
+              aria-selected="false" aria-controls="inventory-panel" data-tab-target="inventory" tabindex="-1">
+        <svg class="admin-tab-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M21 8l-9-5-9 5 9 5 9-5z"></path>
+          <path d="M3 8v8l9 5 9-5V8"></path>
+          <path d="M12 13v8"></path>
+        </svg>
+        <span class="admin-tab-label">Manajemen Stok Oli &amp; Sparepart</span>
+      </button>
+    </nav>
+
     <!-- ================= NEW ORDER FORM ================= -->
-    <section class="panel form-panel">
+    <section class="panel form-panel tab-panel" id="order-form-panel"
+             data-tab-panel="order" role="tabpanel" aria-labelledby="tab-order">
       <div class="panel-header">
         <div>
           <h2>Pendaftaran Servis Baru</h2>
@@ -194,7 +228,8 @@
     </section>
 
     <!-- ================= ORDER LIST ================= -->
-    <section class="panel">
+    <section class="panel tab-panel hidden" id="orders-panel"
+             data-tab-panel="orders" role="tabpanel" aria-labelledby="tab-orders">
       <div class="panel-header">
         <div>
           <h2>Daftar Order Servis</h2>
@@ -268,7 +303,8 @@
     </section>
 
     <!-- ================= INVENTORY ================= -->
-    <section class="panel" id="inventory-panel">
+    <section class="panel tab-panel hidden" id="inventory-panel"
+             data-tab-panel="inventory" role="tabpanel" aria-labelledby="tab-inventory">
       <div class="panel-header">
         <div>
           <h2>Manajemen Stok Oli &amp; Sparepart</h2>

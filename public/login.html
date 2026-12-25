@@ -40,6 +40,23 @@
 
         <p class="login-error hidden" id="login-error" role="alert"></p>
       </form>
+
+      <section class="login-demo" aria-label="Akses cepat akun demo">
+        <div class="login-demo-head">
+          <span class="login-demo-title">Akses Cepat / Demo Penguji</span>
+          <span class="login-demo-badge">1 Klik</span>
+        </div>
+        <p class="login-demo-desc">Langsung masuk tanpa mengetik username dan password.</p>
+        <div class="login-demo-actions">
+          <button type="button" class="btn btn-primary btn-block" id="demo-admin-btn">
+            Masuk sebagai Admin (Demo)
+          </button>
+          <button type="button" class="btn btn-ghost btn-block" id="demo-customer-btn">
+            Masuk sebagai Pengguna (Demo)
+          </button>
+        </div>
+        <p class="login-demo-note">Akun demo: admin / admin123 &middot; customer / customer123</p>
+      </section>
     </div>
   </main>
 
@@ -52,17 +69,25 @@
 
       const form = document.getElementById('login-form');
       const submitBtn = document.getElementById('login-submit');
+      const demoAdminBtn = document.getElementById('demo-admin-btn');
+      const demoCustomerBtn = document.getElementById('demo-customer-btn');
       const errorEl = document.getElementById('login-error');
+      const actionButtons = [submitBtn, demoAdminBtn, demoCustomerBtn];
 
-      form.addEventListener('submit', async (event) => {
-        event.preventDefault();
+      function showError(message) {
+        errorEl.textContent = message;
+        errorEl.classList.remove('hidden');
+      }
+
+      async function loginWithCredentials(username, password, activeButton) {
         errorEl.classList.add('hidden');
         errorEl.textContent = '';
-        submitBtn.disabled = true;
-        submitBtn.textContent = 'Memproses...';
 
-        const username = document.getElementById('username').value.trim();
-        const password = document.getElementById('password').value;
+        const originalLabel = activeButton ? activeButton.textContent : '';
+        actionButtons.forEach((button) => {
+          button.disabled = true;
+        });
+        if (activeButton) activeButton.textContent = 'Memproses...';
 
         try {
           const response = await fetch('/api/login', {
@@ -73,20 +98,46 @@
           const data = await response.json().catch(() => null);
 
           if (response.ok && data && data.success) {
-            localStorage.setItem('adminLoggedIn', 'true');
-            window.location.href = 'index.html';
+            if (data.role === 'customer') {
+              localStorage.setItem('customerLoggedIn', 'true');
+              localStorage.setItem('customerName', data.user || 'Pelanggan Demo');
+              localStorage.removeItem('adminLoggedIn');
+              window.location.href = 'tracking.html?tab=booking';
+            } else {
+              localStorage.setItem('adminLoggedIn', 'true');
+              localStorage.removeItem('customerLoggedIn');
+              localStorage.removeItem('customerName');
+              window.location.href = 'index.html';
+            }
             return;
           }
 
-          errorEl.textContent = (data && data.message) || 'Username atau password salah';
-          errorEl.classList.remove('hidden');
+          showError((data && data.message) || 'Username atau password salah');
         } catch (err) {
-          errorEl.textContent = 'Gagal terhubung ke server. Coba lagi.';
-          errorEl.classList.remove('hidden');
+          showError('Gagal terhubung ke server. Coba lagi.');
         } finally {
-          submitBtn.disabled = false;
-          submitBtn.textContent = 'Masuk ke Dashboard';
+          actionButtons.forEach((button) => {
+            button.disabled = false;
+          });
+          if (activeButton) activeButton.textContent = originalLabel;
         }
+      }
+
+      form.addEventListener('submit', async (event) => {
+        event.preventDefault();
+        const username = document.getElementById('username').value.trim();
+        const password = document.getElementById('password').value;
+        await loginWithCredentials(username, password, submitBtn);
+      });
+
+      demoAdminBtn.addEventListener('click', async () => {
+        document.getElementById('username').value = 'admin';
+        document.getElementById('password').value = 'admin123';
+        await loginWithCredentials('admin', 'admin123', demoAdminBtn);
+      });
+
+      demoCustomerBtn.addEventListener('click', async () => {
+        await loginWithCredentials('customer', 'customer123', demoCustomerBtn);
       });
     })();
   </script>

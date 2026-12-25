@@ -452,6 +452,11 @@ document.querySelectorAll('.portal-tab').forEach((tab) => {
   tab.addEventListener('click', () => switchTab(tab.dataset.tab));
 });
 
+const requestedTab = new URLSearchParams(window.location.search).get('tab');
+if (requestedTab === 'booking' || window.location.hash === '#booking') {
+  switchTab('booking');
+}
+
 els.bookingForm.addEventListener('submit', submitBooking);
 
 els.bookingDate.addEventListener('change', () => {

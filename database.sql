@@ -45,6 +45,24 @@ CREATE TABLE IF NOT EXISTS service_items (
 );
 
 -- ------------------------------------------------------------
+-- Tabel: users (akun admin & akun demo penguji)
+-- ------------------------------------------------------------
+CREATE TABLE IF NOT EXISTS users (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  username   TEXT UNIQUE NOT NULL,
+  password   TEXT NOT NULL,
+  name       TEXT NOT NULL,
+  role       TEXT NOT NULL DEFAULT 'admin'
+             CHECK (role IN ('admin', 'customer')),
+  created_at TEXT NOT NULL DEFAULT (datetime('now', 'localtime'))
+);
+
+-- Seed akun demo (idempotent, aman dijalankan berulang).
+INSERT OR IGNORE INTO users (username, password, name, role) VALUES
+  ('admin', 'admin123', 'Admin Utama', 'admin'),
+  ('customer', 'customer123', 'Pelanggan Demo', 'customer');
+
+-- ------------------------------------------------------------
 -- Tabel: spareparts
 -- ------------------------------------------------------------
 CREATE TABLE IF NOT EXISTS spareparts (

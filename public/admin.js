@@ -1730,9 +1730,110 @@ function initUtilityBar() {
   setInterval(updateClock, 1000);
 }
 
+/* ============================ ADMIN TABS ============================ */
+
+const ADMIN_TAB_STORAGE_KEY = 'iqgarageAdminActiveTab';
+const ADMIN_TAB_NAMES = ['order', 'orders', 'inventory'];
+
+function getAdminTabButtons() {
+  return Array.from(document.querySelectorAll('#admin-tabs [data-tab-target]'));
+}
+
+function refreshTabData(tab) {
+  if (tab === 'orders') {
+    return Promise.all([loadOrders(), loadStats()]).catch(() => {});
+  }
+  if (tab === 'inventory') {
+    return loadSpareparts().catch(() => {});
+  }
+  return Promise.resolve();
+}
+
+function activateAdminTab(tab, options = {}) {
+  const { persist = true, refresh = false, scroll = false } = options;
+  const target = ADMIN_TAB_NAMES.includes(tab) ? tab : 'order';
+  const buttons = getAdminTabButtons();
+  if (buttons.length === 0) return;
+
+  buttons.forEach((button) => {
+    const isActive = button.dataset.tabTarget === target;
+    button.classList.toggle('active', isActive);
+    button.setAttribute('aria-selected', isActive ? 'true' : 'false');
+    button.tabIndex = isActive ? 0 : -1;
+  });
+
+  document.querySelectorAll('[data-tab-panel]').forEach((panel) => {
+    const isActive = panel.dataset.tabPanel === target;
+    panel.classList.toggle('hidden', !isActive);
+  });
+
+  if (persist) {
+    try {
+      localStorage.setItem(ADMIN_TAB_STORAGE_KEY, target);
+    } catch (err) {
+      /* penyimpanan tab tidak tersedia */
+    }
+  }
+
+  if (scroll) {
+    const tabsEl = document.getElementById('admin-tabs');
+    if (tabsEl) {
+      const top = tabsEl.getBoundingClientRect().top + window.scrollY - 12;
+      if (window.scrollY > top) {
+        window.scrollTo({ top, behavior: 'smooth' });
+      }
+    }
+  }
+
+  if (refresh) refreshTabData(target);
+}
+
+function initAdminTabs() {
+  const tabsEl = document.getElementById('admin-tabs');
+  if (!tabsEl) return;
+
+  const buttons = getAdminTabButtons();
+  if (buttons.length === 0) return;
+
+  let initialTab = 'order';
+  try {
+    const saved = localStorage.getItem(ADMIN_TAB_STORAGE_KEY);
+    if (ADMIN_TAB_NAMES.includes(saved)) initialTab = saved;
+  } catch (err) {
+    /* gunakan tab default */
+  }
+  activateAdminTab(initialTab, { persist: false, refresh: false });
+
+  tabsEl.addEventListener('click', (event) => {
+    const button = event.target.closest('[data-tab-target]');
+    if (!button || !tabsEl.contains(button)) return;
+    activateAdminTab(button.dataset.tabTarget, { persist: true, refresh: true, scroll: true });
+  });
+
+  tabsEl.addEventListener('keydown', (event) => {
+    const current = event.target.closest('.admin-tab');
+    if (!current || !tabsEl.contains(current)) return;
+    const currentIndex = buttons.indexOf(current);
+    if (currentIndex === -1) return;
+
+    let nextIndex = -1;
+    if (event.key === 'ArrowRight') nextIndex = (currentIndex + 1) % buttons.length;
+    else if (event.key === 'ArrowLeft') nextIndex = (currentIndex - 1 + buttons.length) % buttons.length;
+    else if (event.key === 'Home') nextIndex = 0;
+    else if (event.key === 'End') nextIndex = buttons.length - 1;
+    if (nextIndex === -1) return;
+
+    event.preventDefault();
+    const nextButton = buttons[nextIndex];
+    activateAdminTab(nextButton.dataset.tabTarget, { persist: true, refresh: true, scroll: true });
+    nextButton.focus();
+  });
+}
+
 /* ============================ INIT ============================ */
 
 document.addEventListener('DOMContentLoaded', () => {
+  initAdminTabs();
   initEvents();
   initUtilityBar();
   refreshAll();

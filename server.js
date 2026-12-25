@@ -1401,15 +1401,39 @@ app.delete('/api/items/:itemId', async (req, res) => {
   }
 });
 
-// POST login admin
-app.post('/api/login', (req, res) => {
-  const { username, password } = req.body || {};
+// POST login admin / pengguna demo
+app.post('/api/login', async (req, res) => {
+  try {
+    const username = String((req.body || {}).username ?? '').trim();
+    const password = String((req.body || {}).password ?? '');
 
-  if (username === 'admin' && password === 'admin123') {
-    return res.json({ success: true, user: 'Admin Utama' });
+    if (!username || !password) {
+      return res.status(400).json({
+        success: false,
+        message: 'Username dan password wajib diisi',
+      });
+    }
+
+    const [rows] = await pool.query(
+      'SELECT username, name, role FROM users WHERE username = ? AND password = ? LIMIT 1',
+      [username, password]
+    );
+
+    if (rows.length > 0) {
+      const user = rows[0];
+      return res.json({
+        success: true,
+        user: user.name,
+        username: user.username,
+        role: user.role,
+      });
+    }
+
+    return res.status(401).json({ success: false, message: 'Username atau password salah' });
+  } catch (err) {
+    console.error('POST /api/login', err);
+    res.status(500).json({ success: false, message: 'Gagal memproses login', error: err.message });
   }
-
-  return res.status(401).json({ success: false, message: 'Username atau password salah' });
 });
 
 // Fallback: arahkan rute non-API ke index
