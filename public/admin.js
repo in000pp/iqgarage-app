@@ -104,12 +104,15 @@ function canonicalCategory(value) {
 }
 
 async function api(url, options = {}) {
+  const method = String(options.method || 'GET').toUpperCase();
+  const separator = url.includes('?') ? '&' : '?';
+  const requestUrl = method === 'GET' ? `${url}${separator}_t=${Date.now()}` : url;
   const config = {
     cache: 'no-store',
     ...options,
     headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
   };
-  const response = await fetch(url, config);
+  const response = await fetch(requestUrl, config);
   let data = null;
   try {
     data = await response.json();
@@ -174,7 +177,12 @@ function setTableLoading(loading) {
   }
 }
 
-async function loadOrders() {
+let ordersFetchSeq = 0;
+let statsFetchSeq = 0;
+let stockFetchSeq = 0;
+
+async function fetchOrders() {
+  const seq = ++ordersFetchSeq;
   setTableLoading(true);
   const params = new URLSearchParams();
   if (state.status) params.set('status', state.status);
@@ -183,20 +191,24 @@ async function loadOrders() {
 
   try {
     const data = await api(`/api/orders${query ? `?${query}` : ''}`);
+    if (seq !== ordersFetchSeq) return;
     state.orders = Array.isArray(data) ? data : [];
     renderOrders();
   } catch (err) {
+    if (seq !== ordersFetchSeq) return;
     state.orders = [];
     renderOrders();
     showToast(err.message, 'error');
   } finally {
-    setTableLoading(false);
+    if (seq === ordersFetchSeq) setTableLoading(false);
   }
 }
 
 async function loadStats() {
+  const seq = ++statsFetchSeq;
   try {
     const data = await api('/api/orders');
+    if (seq !== statsFetchSeq) return;
     state.allOrders = Array.isArray(data) ? data : [];
     updateStats(state.allOrders);
   } catch (err) {
@@ -204,11 +216,14 @@ async function loadStats() {
   }
 }
 
-async function loadSpareparts() {
+async function fetchStock() {
+  const seq = ++stockFetchSeq;
   try {
     const data = await api('/api/spareparts');
+    if (seq !== stockFetchSeq) return;
     state.spareparts = Array.isArray(data) ? data : [];
   } catch (err) {
+    if (seq !== stockFetchSeq) return;
     state.spareparts = [];
     showToast(err.message, 'error');
   }
@@ -218,7 +233,7 @@ async function loadSpareparts() {
 }
 
 async function refreshAll() {
-  await Promise.all([loadOrders(), loadStats(), loadSpareparts()]);
+  await Promise.all([fetchOrders(), loadStats(), fetchStock()]);
 }
 
 /* ============================ INVENTORY ============================ */
@@ -614,7 +629,7 @@ async function addInventoryItem(event) {
     });
     form.reset();
     showToast('Item stok berhasil ditambahkan', 'success');
-    await loadSpareparts();
+    await fetchStock();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -642,7 +657,7 @@ async function restockItem(id) {
       body: JSON.stringify({ qty }),
     });
     showToast(`Stok ${item.name} bertambah ${qty}`, 'success');
-    await loadSpareparts();
+    await fetchStock();
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -709,7 +724,7 @@ async function submitEditInventory(event) {
     });
     closeEditInventory();
     showToast(`Item "${payload.name}" berhasil diperbarui`, 'success');
-    await loadSpareparts();
+    await fetchStock();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -730,7 +745,7 @@ async function deleteInventoryItem(id) {
   try {
     await api(`/api/spareparts/${id}`, { method: 'DELETE' });
     showToast(`Item "${item.name}" berhasil dihapus`, 'success');
-    await loadSpareparts();
+    await fetchStock();
   } catch (err) {
     showToast(err.message, 'error');
   }
@@ -989,7 +1004,7 @@ async function updateStatus(id, status) {  const select = document.querySelector
     await refreshAll();
   } catch (err) {
     showToast(err.message, 'error');
-    await loadOrders();
+    await fetchOrders();
   }
 }
 
@@ -1131,7 +1146,7 @@ function openModal(id) {
   document.getElementById('modal-sub').textContent =
     `${order.kode_tracking}  •  ${order.nama_pelanggan}  •  ${order.plat_nomor}`;
   renderModalItems(order);
-  loadSpareparts();
+  fetchStock();
 
   const overlay = document.getElementById('detail-modal');
   overlay.classList.add('open');
@@ -1232,7 +1247,7 @@ async function addItem(event) {
     qtyInput.value = '1';
     qtyInput.removeAttribute('max');
     sparepartSelect.value = '';
-    await loadSpareparts();
+    await fetchStock();
     nameInput.focus();
     showToast('Item berhasil ditambahkan', 'success');
   } catch (err) {
@@ -1252,7 +1267,7 @@ async function deleteItem(itemId) {
     renderModalItems(updated);
     renderOrders();
     updateStats(state.allOrders);
-    await loadSpareparts();
+    await fetchStock();
     showToast('Item berhasil dihapus', 'success');
   } catch (err) {
     showToast(err.message, 'error');
@@ -1418,6 +1433,10 @@ async function submitOrder(event) {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    if (!order || !order.id || !order.kode_tracking) {
+      throw new Error('Server tidak mengembalikan data order yang tersimpan');
+    }
+    await refreshAll();
     form.reset();
     clearOrderItems();
     state.lastCheckedPlat = '';
@@ -1425,7 +1444,6 @@ async function submitOrder(event) {
     document.getElementById('plat-hint').textContent =
       'Pelanggan lama? Nama & tipe motor akan terisi otomatis.';
     showToast(`Servis terdaftar dengan kode ${order.kode_tracking}`, 'success');
-    await refreshAll();
   } catch (err) {
     showToast(err.message, 'error');
   } finally {
@@ -1499,7 +1517,7 @@ function initEvents() {
       state.search = searchInput.value.trim();
       state.page = 1;
       state.selected.clear();
-      loadOrders();
+      fetchOrders();
     }, 320);
   });
 
@@ -1511,7 +1529,7 @@ function initEvents() {
     state.status = chip.dataset.status || '';
     state.page = 1;
     state.selected.clear();
-    loadOrders();
+    fetchOrders();
   });
 
   const bulkDeleteBtn = document.getElementById('bulk-delete-btn');
@@ -1745,12 +1763,12 @@ function getAdminTabButtons() {
 
 function refreshTabData(tab) {
   if (tab === 'orders') {
-    return Promise.all([loadOrders(), loadStats()]).catch(() => {});
+    return Promise.all([fetchOrders(), loadStats()]);
   }
   if (tab === 'inventory') {
-    return loadSpareparts().catch(() => {});
+    return fetchStock();
   }
-  return Promise.resolve();
+  return fetchStock();
 }
 
 function activateAdminTab(tab, options = {}) {
@@ -1789,7 +1807,8 @@ function activateAdminTab(tab, options = {}) {
     }
   }
 
-  if (refresh) refreshTabData(target);
+  if (refresh) return refreshTabData(target);
+  return Promise.resolve();
 }
 
 function initAdminTabs() {

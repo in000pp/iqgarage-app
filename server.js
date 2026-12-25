@@ -3,6 +3,7 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const Database = require('better-sqlite3');
 
@@ -35,30 +36,74 @@ app.use(
 
 /*
  * Lokasi file database SQLite:
- * - Vercel (filesystem read-only) -> /tmp/iqgarage.db
- * - Lokal                          -> ./iqgarage.db
- * - Bisa dioverride lewat env DB_FILE
+ * - DB_FILE (env)                  -> path persisten yang ditentukan pengguna
+ * - Vercel tanpa DB_FILE           -> /tmp/iqgarage.db (ephemeral per instance)
+ * - Lokal                          -> ./iqgarage.db, fallback ke os.tmpdir() bila read-only
  */
 const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_URL || process.env.VERCEL_ENV);
-const DB_PATH =
-  process.env.DB_FILE || (IS_VERCEL ? '/tmp/iqgarage.db' : path.join(__dirname, 'iqgarage.db'));
+const LOCAL_DB_PATH = path.join(__dirname, 'iqgarage.db');
+const TEMP_DB_PATH = '/tmp/iqgarage.db';
 
-if (DB_PATH !== ':memory:') {
-  fs.mkdirSync(path.dirname(DB_PATH), { recursive: true });
+function resolveDbPath() {
+  if (process.env.DB_FILE) {
+    return { path: process.env.DB_FILE, persistent: true, source: 'DB_FILE' };
+  }
+  if (IS_VERCEL) {
+    return { path: TEMP_DB_PATH, persistent: false, source: 'Vercel /tmp' };
+  }
+  try {
+    fs.accessSync(__dirname, fs.constants.W_OK);
+    return { path: LOCAL_DB_PATH, persistent: true, source: 'lokal' };
+  } catch (err) {
+    return { path: path.join(os.tmpdir(), 'iqgarage.db'), persistent: false, source: 'fallback tmp' };
+  }
 }
 
-const db = new Database(DB_PATH);
-db.pragma('journal_mode = WAL');
-db.pragma('foreign_keys = ON');
-console.log(`Database SQLite: ${DB_PATH}${IS_VERCEL ? ' (Vercel /tmp)' : ''}`);
+function openDatabase(filePath) {
+  if (filePath !== ':memory:') {
+    fs.mkdirSync(path.dirname(filePath), { recursive: true });
+  }
+  const database = new Database(filePath);
+  // DELETE (bukan WAL) memastikan setiap COMMIT langsung masuk ke file .db utama,
+  // sehingga file yang di-copy/backup tidak kehilangan transaksi terakhir di -wal.
+  database.pragma('journal_mode = DELETE');
+  database.pragma('foreign_keys = ON');
+  return database;
+}
+
+const DB_INFO = resolveDbPath();
+let DB_PATH = DB_INFO.path;
+let db;
+try {
+  db = openDatabase(DB_PATH);
+} catch (err) {
+  const fallbackPath = path.join(os.tmpdir(), 'iqgarage.db');
+  if (DB_PATH === fallbackPath) throw err;
+  console.warn(`[DB] Gagal membuka ${DB_PATH} (${err.message}); fallback ke ${fallbackPath}`);
+  DB_PATH = fallbackPath;
+  db = openDatabase(DB_PATH);
+  DB_INFO.persistent = false;
+  DB_INFO.source = 'fallback tmp';
+}
+
+console.log(
+  `[DB] SQLite: ${DB_PATH} | sumber: ${DB_INFO.source} | persisten: ${
+    DB_INFO.persistent ? 'ya' : 'tidak (ephemeral)'
+  }`
+);
+if (!DB_INFO.persistent) {
+  console.warn(
+    '[DB] PERINGATAN: path ini bersifat sementara per instance/restart. ' +
+      'Atur DB_FILE ke storage persisten agar data pendaftaran tidak hilang saat refresh.'
+  );
+}
 
 function toParams(params) {
   if (params === undefined || params === null) return [];
   return Array.isArray(params) ? params : [params];
 }
 
-// Adapter agar API mirip mysql2: mengembalikan [rows] atau [result].
-async function runQuery(sql, params) {
+function executeQuery(sql, params) {
   const args = toParams(params);
   const stmt = db.prepare(sql);
 
@@ -76,21 +121,79 @@ async function runQuery(sql, params) {
   ];
 }
 
+/*
+ * better-sqlite3 sinkron dengan satu objek db bersama. Kunci ini menjamin
+ * satu handler (termasuk seluruh transaksi BEGIN..COMMIT) selesai sebelum
+ * handler lain menyentuh db, agar transaksi tidak saling mengganggu.
+ */
+let dbLock = Promise.resolve();
+
+async function withDbLock(fn) {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const previous = dbLock;
+  dbLock = previous.then(() => gate);
+  await previous;
+  try {
+    return fn();
+  } finally {
+    release();
+  }
+}
+
+async function runQuery(sql, params) {
+  return withDbLock(() => executeQuery(sql, params));
+}
+
 function createConnection() {
+  let releaseLock = null;
+  let released = false;
+  const unlock = () => {
+    if (released) return;
+    released = true;
+    if (db.inTransaction) db.exec('ROLLBACK');
+    if (releaseLock) {
+      const release = releaseLock;
+      releaseLock = null;
+      release();
+    }
+  };
   return {
-    query: (sql, params) => runQuery(sql, params),
-    execute: (sql, params) => runQuery(sql, params),
+    query: (sql, params) => executeQuery(sql, params),
+    execute: (sql, params) => executeQuery(sql, params),
     beginTransaction: async () => {
+      if (!releaseLock) releaseLock = await acquireDbLock();
       if (!db.inTransaction) db.exec('BEGIN');
     },
     commit: async () => {
-      if (db.inTransaction) db.exec('COMMIT');
+      try {
+        if (db.inTransaction) db.exec('COMMIT');
+      } finally {
+        unlock();
+      }
     },
     rollback: async () => {
-      if (db.inTransaction) db.exec('ROLLBACK');
+      try {
+        if (db.inTransaction) db.exec('ROLLBACK');
+      } finally {
+        unlock();
+      }
     },
-    release: () => {},
+    release: unlock,
   };
+}
+
+async function acquireDbLock() {
+  let release;
+  const gate = new Promise((resolve) => {
+    release = resolve;
+  });
+  const previous = dbLock;
+  dbLock = previous.then(() => gate);
+  await previous;
+  return release;
 }
 
 const pool = {
@@ -361,15 +464,24 @@ function repairServiceItemsForeignKey() {
 }
 
 async function initDatabase() {
-  // Buat tabel service_orders, service_items, spareparts + 3 data contoh
-  // dari database.sql (idempotent, aman dijalankan berulang).
+  // Pisahkan DDL (selalu idempotent) dari data contoh agar seed/UPDATE total
+  // tidak pernah dijalankan ulang di atas database yang sudah terisi.
   const schemaSql = fs.existsSync(SCHEMA_FILE) ? fs.readFileSync(SCHEMA_FILE, 'utf8') : '';
-  if (schemaSql) {
+  const seedMarker = '-- Data contoh realistis';
+  const markerIndex = schemaSql.indexOf(seedMarker);
+  const ddlSql = markerIndex === -1 ? schemaSql : schemaSql.slice(0, markerIndex);
+  const sampleDataSql = markerIndex === -1 ? '' : schemaSql.slice(markerIndex);
+
+  const wasFreshDatabase = !db
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'service_orders'")
+    .get();
+
+  if (ddlSql) {
     // Database lama bisa saja belum punya kolom booking sehingga index pada
     // database.sql gagal dibuat. Abaikan dulu, kolom akan ditambahkan di bawah
     // lalu skema dijalankan ulang.
     try {
-      db.exec(schemaSql);
+      db.exec(ddlSql);
     } catch (err) {
       console.warn('Skema awal belum lengkap, melanjutkan migrasi:', err.message);
     }
@@ -395,8 +507,15 @@ async function initDatabase() {
   migrateServiceOrdersStatusCheck();
 
   // Pastikan index & trigger tetap ada setelah tabel dibangun ulang.
-  if (schemaSql) {
-    db.exec(schemaSql);
+  if (ddlSql) {
+    db.exec(ddlSql);
+  }
+
+  // Seed data contoh HANYA jika database benar-benar baru / tabel kosong.
+  const [orderCount] = await pool.query('SELECT COUNT(*) AS total FROM service_orders');
+  if ((wasFreshDatabase || Number(orderCount[0].total) === 0) && sampleDataSql) {
+    db.exec(sampleDataSql);
+    console.log('[DB] Seed data contoh awal dijalankan (tabel service_orders kosong).');
   }
 
   // Lengkapi data booking lama yang hanya punya booking_date.
