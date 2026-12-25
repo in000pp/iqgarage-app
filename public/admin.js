@@ -104,7 +104,11 @@ function canonicalCategory(value) {
 }
 
 async function api(url, options = {}) {
-  const config = { headers: { 'Content-Type': 'application/json' }, ...options };
+  const config = {
+    cache: 'no-store',
+    ...options,
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+  };
   const response = await fetch(url, config);
   let data = null;
   try {
@@ -1837,4 +1841,12 @@ document.addEventListener('DOMContentLoaded', () => {
   initEvents();
   initUtilityBar();
   refreshAll();
+});
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') refreshAll();
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) refreshAll();
 });

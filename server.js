@@ -9,9 +9,29 @@ const Database = require('better-sqlite3');
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// Semua respons API tidak boleh disimpan cache browser/CDN agar data order
+// dan stok selalu segar, termasuk di browser mobile (Brave iOS).
+app.use('/api', (req, res, next) => {
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  res.setHeader('Expires', '0');
+  res.setHeader('Surrogate-Control', 'no-store');
+  res.setHeader('CDN-Cache-Control', 'no-store');
+  res.setHeader('Vercel-CDN-Cache-Control', 'no-store');
+  next();
+});
+
 app.use(cors());
 app.use(express.json());
-app.use(express.static(path.join(__dirname, 'public')));
+app.use(
+  express.static(path.join(__dirname, 'public'), {
+    setHeaders: (res, filePath) => {
+      if (/\.(html|js|css)$/i.test(filePath)) {
+        res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+      }
+    },
+  })
+);
 
 /*
  * Lokasi file database SQLite:
@@ -19,7 +39,7 @@ app.use(express.static(path.join(__dirname, 'public')));
  * - Lokal                          -> ./iqgarage.db
  * - Bisa dioverride lewat env DB_FILE
  */
-const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_URL);
+const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_URL || process.env.VERCEL_ENV);
 const DB_PATH =
   process.env.DB_FILE || (IS_VERCEL ? '/tmp/iqgarage.db' : path.join(__dirname, 'iqgarage.db'));
 
@@ -30,6 +50,7 @@ if (DB_PATH !== ':memory:') {
 const db = new Database(DB_PATH);
 db.pragma('journal_mode = WAL');
 db.pragma('foreign_keys = ON');
+console.log(`Database SQLite: ${DB_PATH}${IS_VERCEL ? ' (Vercel /tmp)' : ''}`);
 
 function toParams(params) {
   if (params === undefined || params === null) return [];
@@ -431,6 +452,31 @@ async function initDatabase() {
     }
   }
 }
+
+let databaseReady = null;
+
+function ensureDatabaseReady() {
+  if (!databaseReady) {
+    databaseReady = initDatabase().catch((err) => {
+      databaseReady = null;
+      throw err;
+    });
+  }
+  return databaseReady;
+}
+
+// Tunggu inisialisasi skema + seed selesai sebelum melayani request API.
+// Penting di Vercel: file /tmp hilang saat cold start sehingga tabel/seed
+// harus dibuat ulang lebih dulu sebelum query pertama dijalankan.
+app.use('/api', async (req, res, next) => {
+  try {
+    await ensureDatabaseReady();
+    next();
+  } catch (err) {
+    console.error('Inisialisasi database gagal:', err);
+    res.status(500).json({ message: 'Database belum siap', error: err.message });
+  }
+});
 
 /* ============================ HELPERS ============================ */
 
@@ -1441,14 +1487,22 @@ app.get(/^\/(?!api).*/, (req, res) => {
   res.sendFile(path.join(__dirname, 'public', 'index.html'));
 });
 
-initDatabase()
-  .then(() => console.log('Skema database IQgarage siap.'))
-  .catch((err) => console.error('Gagal inisialisasi database:', err.message));
-
 if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`IQgarage server berjalan di http://localhost:${PORT}`);
-  });
+  ensureDatabaseReady()
+    .then(() => {
+      console.log('Skema database IQgarage siap.');
+      app.listen(PORT, () => {
+        console.log(`IQgarage server berjalan di http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Gagal inisialisasi database:', err.message);
+      process.exit(1);
+    });
+} else {
+  ensureDatabaseReady()
+    .then(() => console.log('Skema database IQgarage siap.'))
+    .catch((err) => console.error('Gagal inisialisasi database:', err.message));
 }
 
 module.exports = app;

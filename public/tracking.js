@@ -200,7 +200,9 @@ async function trackOrder(keyword) {
   hideError();
 
   try {
-    const response = await fetch(`/api/orders/track/${encodeURIComponent(trimmed)}`);
+    const response = await fetch(`/api/orders/track/${encodeURIComponent(trimmed)}`, {
+      cache: 'no-store',
+    });
     let data = null;
     try {
       data = await response.json();
@@ -233,7 +235,7 @@ async function trackOrder(keyword) {
 
 async function loadBookingStock() {
   try {
-    const response = await fetch('/api/spareparts');
+    const response = await fetch('/api/spareparts', { cache: 'no-store' });
     if (!response.ok) throw new Error('Gagal memuat stok oli dan ban');
     const data = await response.json();
     const available = Array.isArray(data)
@@ -274,7 +276,9 @@ async function loadSlots() {
   els.bookingSlotHint.textContent = 'Memuat slot jam tersedia...';
 
   try {
-    const response = await fetch(`/api/slots?tanggal=${encodeURIComponent(tanggal)}`);
+    const response = await fetch(`/api/slots?tanggal=${encodeURIComponent(tanggal)}`, {
+      cache: 'no-store',
+    });
     let data = null;
     try {
       data = await response.json();
@@ -397,6 +401,7 @@ async function submitBooking(event) {
   try {
     const response = await fetch('/api/bookings', {
       method: 'POST',
+      cache: 'no-store',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
@@ -484,3 +489,17 @@ loadBookingStock();
 els.bookingDate.min = localDateString();
 els.bookingDate.value = localDateString();
 loadSlots();
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    loadBookingStock();
+    loadSlots();
+  }
+});
+
+window.addEventListener('pageshow', (event) => {
+  if (event.persisted) {
+    loadBookingStock();
+    loadSlots();
+  }
+});

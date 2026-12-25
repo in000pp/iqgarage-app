@@ -1,5 +1,13 @@
 {
   "version": 2,
-  "builds": [{ "src": "server.js", "use": "@vercel/node" }],
+  "builds": [
+    {
+      "src": "server.js",
+      "use": "@vercel/node",
+      "config": {
+        "includeFiles": ["database.sql", "public/**"]
+      }
+    }
+  ],
   "routes": [{ "src": "/(.*)", "dest": "server.js" }]
 }
