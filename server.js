@@ -3,9 +3,8 @@ require('dotenv').config();
 const express = require('express');
 const cors = require('cors');
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
-const Database = require('better-sqlite3');
+const { createClient } = require('@libsql/client');
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -35,96 +34,136 @@ app.use(
 );
 
 /*
- * Lokasi file database SQLite:
- * - DB_FILE (env)                  -> path persisten yang ditentukan pengguna
- * - Vercel tanpa DB_FILE           -> /tmp/iqgarage.db (ephemeral per instance)
- * - Lokal                          -> ./iqgarage.db, fallback ke os.tmpdir() bila read-only
+ * Koneksi Turso Cloud SQLite (@libsql/client):
+ * - TURSO_DATABASE_URL (+ TURSO_AUTH_TOKEN) -> Turso Cloud, persisten & sinkron
+ *   di semua perangkat saat di-deploy di Vercel.
+ * - Tanpa env tersebut -> fallback file lokal ./iqgarage.db untuk development.
  */
-const IS_VERCEL = Boolean(process.env.VERCEL || process.env.VERCEL_URL || process.env.VERCEL_ENV);
-const LOCAL_DB_PATH = path.join(__dirname, 'iqgarage.db');
-const TEMP_DB_PATH = '/tmp/iqgarage.db';
+const TURSO_DATABASE_URL = process.env.TURSO_DATABASE_URL;
+const LOCAL_DB_URL = 'file:./iqgarage.db';
 
-function resolveDbPath() {
-  if (process.env.DB_FILE) {
-    return { path: process.env.DB_FILE, persistent: true, source: 'DB_FILE' };
-  }
-  if (IS_VERCEL) {
-    return { path: TEMP_DB_PATH, persistent: false, source: 'Vercel /tmp' };
-  }
-  try {
-    fs.accessSync(__dirname, fs.constants.W_OK);
-    return { path: LOCAL_DB_PATH, persistent: true, source: 'lokal' };
-  } catch (err) {
-    return { path: path.join(os.tmpdir(), 'iqgarage.db'), persistent: false, source: 'fallback tmp' };
-  }
-}
+const client = createClient({
+  url: TURSO_DATABASE_URL || LOCAL_DB_URL,
+  ...(TURSO_DATABASE_URL
+    ? { authToken: process.env.TURSO_AUTH_TOKEN }
+    : { timeout: 5000 }),
+});
 
-function openDatabase(filePath) {
-  if (filePath !== ':memory:') {
-    fs.mkdirSync(path.dirname(filePath), { recursive: true });
-  }
-  const database = new Database(filePath);
-  // DELETE (bukan WAL) memastikan setiap COMMIT langsung masuk ke file .db utama,
-  // sehingga file yang di-copy/backup tidak kehilangan transaksi terakhir di -wal.
-  database.pragma('journal_mode = DELETE');
-  database.pragma('foreign_keys = ON');
-  return database;
-}
+console.log(`[DB] libSQL: ${TURSO_DATABASE_URL ? 'Turso Cloud' : LOCAL_DB_URL}`);
 
-const DB_INFO = resolveDbPath();
-let DB_PATH = DB_INFO.path;
-let db;
-try {
-  db = openDatabase(DB_PATH);
-} catch (err) {
-  const fallbackPath = path.join(os.tmpdir(), 'iqgarage.db');
-  if (DB_PATH === fallbackPath) throw err;
-  console.warn(`[DB] Gagal membuka ${DB_PATH} (${err.message}); fallback ke ${fallbackPath}`);
-  DB_PATH = fallbackPath;
-  db = openDatabase(DB_PATH);
-  DB_INFO.persistent = false;
-  DB_INFO.source = 'fallback tmp';
-}
-
-console.log(
-  `[DB] SQLite: ${DB_PATH} | sumber: ${DB_INFO.source} | persisten: ${
-    DB_INFO.persistent ? 'ya' : 'tidak (ephemeral)'
-  }`
-);
-if (!DB_INFO.persistent) {
-  console.warn(
-    '[DB] PERINGATAN: path ini bersifat sementara per instance/restart. ' +
-      'Atur DB_FILE ke storage persisten agar data pendaftaran tidak hilang saat refresh.'
-  );
-}
-
-function toParams(params) {
+function toArgs(params) {
   if (params === undefined || params === null) return [];
-  return Array.isArray(params) ? params : [params];
+  const args = Array.isArray(params) ? params : [params];
+  return args.map((value) => (value === undefined ? null : value));
 }
 
-function executeQuery(sql, params) {
-  const args = toParams(params);
-  const stmt = db.prepare(sql);
-
-  if (stmt.reader) {
-    return [stmt.all(...args)];
+function normalizeRow(row) {
+  const result = {};
+  for (const [key, value] of Object.entries(row)) {
+    if (typeof value === 'bigint') {
+      result[key] = Number(value);
+    } else if (value instanceof ArrayBuffer) {
+      result[key] = Buffer.from(value).toString('base64');
+    } else {
+      result[key] = value;
+    }
   }
+  return result;
+}
 
-  const info = stmt.run(...args);
+function mapResultSet(result) {
+  if (result.columns.length > 0) {
+    return [result.rows.map(normalizeRow)];
+  }
   return [
     {
-      insertId: info.lastInsertRowid,
-      affectedRows: info.changes,
-      changes: info.changes,
+      insertId:
+        result.lastInsertRowid === undefined ? 0 : Number(result.lastInsertRowid),
+      affectedRows: result.rowsAffected,
+      changes: result.rowsAffected,
     },
   ];
 }
 
+async function executeStatement(executor, sql, params) {
+  const result = await executor.execute({ sql, args: toArgs(params) });
+  return mapResultSet(result);
+}
+
+function splitSqlStatements(sql) {
+  const statements = [];
+  let current = '';
+  let beginDepth = 0;
+  let i = 0;
+
+  while (i < sql.length) {
+    const ch = sql[i];
+    const next = sql[i + 1];
+
+    if (ch === '-' && next === '-') {
+      const end = sql.indexOf('\n', i);
+      const stop = end === -1 ? sql.length : end + 1;
+      if (current.trim()) current += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+
+    if (ch === '/' && next === '*') {
+      const end = sql.indexOf('*/', i + 2);
+      const stop = end === -1 ? sql.length : end + 2;
+      if (current.trim()) current += sql.slice(i, stop);
+      i = stop;
+      continue;
+    }
+
+    if (ch === "'" || ch === '"' || ch === '`') {
+      let j = i + 1;
+      while (j < sql.length) {
+        if (sql[j] === ch) {
+          if (sql[j + 1] === ch) {
+            j += 2;
+            continue;
+          }
+          j += 1;
+          break;
+        }
+        j += 1;
+      }
+      current += sql.slice(i, j);
+      i = j;
+      continue;
+    }
+
+    if (/[A-Za-z_]/.test(ch)) {
+      let j = i + 1;
+      while (j < sql.length && /[A-Za-z0-9_]/.test(sql[j])) j += 1;
+      const word = sql.slice(i, j).toUpperCase();
+      if (word === 'BEGIN') beginDepth += 1;
+      else if (word === 'END' && beginDepth > 0) beginDepth -= 1;
+      current += sql.slice(i, j);
+      i = j;
+      continue;
+    }
+
+    if (ch === ';' && beginDepth === 0) {
+      if (current.trim()) statements.push(current.trim());
+      current = '';
+      i += 1;
+      continue;
+    }
+
+    current += ch;
+    i += 1;
+  }
+
+  if (current.trim()) statements.push(current.trim());
+  return statements;
+}
+
 /*
- * better-sqlite3 sinkron dengan satu objek db bersama. Kunci ini menjamin
- * satu handler (termasuk seluruh transaksi BEGIN..COMMIT) selesai sebelum
- * handler lain menyentuh db, agar transaksi tidak saling mengganggu.
+ * @libsql/client bersifat asynchronous. Kunci ini menjamin satu handler
+ * (termasuk seluruh transaksi BEGIN..COMMIT) selesai sebelum handler lain
+ * menyentuh database, agar transaksi tidak saling mengganggu.
  */
 let dbLock = Promise.resolve();
 
@@ -137,52 +176,10 @@ async function withDbLock(fn) {
   dbLock = previous.then(() => gate);
   await previous;
   try {
-    return fn();
+    return await fn();
   } finally {
     release();
   }
-}
-
-async function runQuery(sql, params) {
-  return withDbLock(() => executeQuery(sql, params));
-}
-
-function createConnection() {
-  let releaseLock = null;
-  let released = false;
-  const unlock = () => {
-    if (released) return;
-    released = true;
-    if (db.inTransaction) db.exec('ROLLBACK');
-    if (releaseLock) {
-      const release = releaseLock;
-      releaseLock = null;
-      release();
-    }
-  };
-  return {
-    query: (sql, params) => executeQuery(sql, params),
-    execute: (sql, params) => executeQuery(sql, params),
-    beginTransaction: async () => {
-      if (!releaseLock) releaseLock = await acquireDbLock();
-      if (!db.inTransaction) db.exec('BEGIN');
-    },
-    commit: async () => {
-      try {
-        if (db.inTransaction) db.exec('COMMIT');
-      } finally {
-        unlock();
-      }
-    },
-    rollback: async () => {
-      try {
-        if (db.inTransaction) db.exec('ROLLBACK');
-      } finally {
-        unlock();
-      }
-    },
-    release: unlock,
-  };
 }
 
 async function acquireDbLock() {
@@ -194,6 +191,92 @@ async function acquireDbLock() {
   dbLock = previous.then(() => gate);
   await previous;
   return release;
+}
+
+async function runQuery(sql, params) {
+  return withDbLock(() => executeStatement(client, sql, params));
+}
+
+async function runScript(sql) {
+  const statements = splitSqlStatements(sql);
+  return withDbLock(async () => {
+    for (const statement of statements) {
+      await client.execute({ sql: statement });
+    }
+  });
+}
+
+async function fetchAll(sql, params) {
+  const [rows] = await runQuery(sql, params);
+  return rows;
+}
+
+async function fetchOne(sql, params) {
+  const rows = await fetchAll(sql, params);
+  return rows[0] || null;
+}
+
+async function safePragma(sql) {
+  try {
+    await client.execute({ sql: `PRAGMA ${sql}` });
+  } catch (err) {
+    console.warn(`[DB] PRAGMA ${sql} diabaikan:`, err.message);
+  }
+}
+
+function createConnection() {
+  let releaseLock = null;
+  let tx = null;
+  let released = false;
+
+  const unlock = () => {
+    if (released) return;
+    released = true;
+    if (tx) {
+      const pendingTx = tx;
+      tx = null;
+      pendingTx.rollback().catch(() => {});
+    }
+    if (releaseLock) {
+      const release = releaseLock;
+      releaseLock = null;
+      release();
+    }
+  };
+
+  const query = (sql, params) => executeStatement(tx || client, sql, params);
+
+  return {
+    query,
+    execute: query,
+    beginTransaction: async () => {
+      if (!releaseLock) releaseLock = await acquireDbLock();
+      if (!tx) tx = await client.transaction('write');
+    },
+    commit: async () => {
+      try {
+        if (tx) {
+          const currentTx = tx;
+          tx = null;
+          await currentTx.commit();
+        }
+      } finally {
+        unlock();
+      }
+    },
+    rollback: async () => {
+      try {
+        if (tx) {
+          const currentTx = tx;
+          tx = null;
+          await currentTx.rollback();
+        }
+      } finally {
+        unlock();
+      }
+    },
+    release: unlock,
+  };
 }
 
 const pool = {
@@ -299,15 +382,12 @@ function normalizeCategory(value) {
 
 const SCHEMA_FILE = path.join(__dirname, 'database.sql');
 
-function ensureColumns(table, columns) {
-  const existing = db
-    .prepare(`PRAGMA table_info(${table})`)
-    .all()
-    .map((col) => col.name);
+async function ensureColumns(table, columns) {
+  const existing = (await fetchAll(`PRAGMA table_info(${table})`)).map((col) => col.name);
 
   for (const [name, definition] of Object.entries(columns)) {
     if (!existing.includes(name)) {
-      db.exec(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
+      await runQuery(`ALTER TABLE ${table} ADD COLUMN ${name} ${definition}`);
     }
   }
 }
@@ -334,22 +414,17 @@ const SERVICE_ORDERS_TABLE_SQL = `
   );
 `;
 
-function migrateServiceOrdersStatusCheck() {
-  const tableRow = db
-    .prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'service_orders'")
-    .get();
+async function migrateServiceOrdersStatusCheck() {
+  const tableRow = await fetchOne(
+    "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'service_orders'"
+  );
 
   if (!tableRow || !tableRow.sql || /Dibatalkan/i.test(tableRow.sql)) {
     return;
   }
 
-  // SQLite tidak bisa mengubah CHECK constraint lewat ALTER TABLE, jadi tabel
-  // dibangun ulang tanpa menghapus data lama.
   const existingColumns = new Set(
-    db
-      .prepare('PRAGMA table_info(service_orders)')
-      .all()
-      .map((col) => col.name)
+    (await fetchAll('PRAGMA table_info(service_orders)')).map((col) => col.name)
   );
   const copyColumns = [
     'id',
@@ -372,31 +447,27 @@ function migrateServiceOrdersStatusCheck() {
   const columnList = copyColumns.join(', ');
   const legacyTable = 'service_orders_legacy_migration';
 
-  db.pragma('foreign_keys = OFF');
-  // Cegah SQLite menulis ulang referensi foreign key di tabel lain
-  // (mis. service_items) agar tetap menunjuk ke service_orders yang baru.
-  db.pragma('legacy_alter_table = ON');
-  try {
-    db.exec('BEGIN');
-    db.exec(`ALTER TABLE service_orders RENAME TO ${legacyTable}`);
-    db.exec(SERVICE_ORDERS_TABLE_SQL);
-    db.exec(
-      `INSERT INTO service_orders (${columnList})
-       SELECT ${columnList} FROM ${legacyTable}`
-    );
-    db.exec(`DROP TABLE ${legacyTable}`);
-    db.exec('COMMIT');
-  } catch (err) {
+  await withDbLock(async () => {
+    await safePragma('foreign_keys = OFF');
+    await safePragma('legacy_alter_table = ON');
+    const tx = await client.transaction('write');
     try {
-      db.exec('ROLLBACK');
-    } catch (rollbackErr) {
-      /* abaikan rollback yang gagal */
+      await tx.execute({ sql: `ALTER TABLE service_orders RENAME TO ${legacyTable}` });
+      await tx.execute({ sql: SERVICE_ORDERS_TABLE_SQL });
+      await tx.execute({
+        sql: `INSERT INTO service_orders (${columnList})
+              SELECT ${columnList} FROM ${legacyTable}`,
+      });
+      await tx.execute({ sql: `DROP TABLE ${legacyTable}` });
+      await tx.commit();
+    } catch (err) {
+      await tx.rollback().catch(() => {});
+      throw err;
+    } finally {
+      await safePragma('legacy_alter_table = OFF');
+      await safePragma('foreign_keys = ON');
     }
-    throw err;
-  } finally {
-    db.pragma('legacy_alter_table = OFF');
-    db.pragma('foreign_keys = ON');
-  }
+  });
 }
 
 /*
@@ -404,63 +475,61 @@ function migrateServiceOrdersStatusCheck() {
  * service_items bisa menunjuk ke tabel sementara yang sudah dihapus. Fungsi ini
  * membangun ulang service_items dengan relasi yang benar tanpa kehilangan data.
  */
-function repairServiceItemsForeignKey() {
-  const fks = db.prepare('PRAGMA foreign_key_list(service_items)').all();
+async function repairServiceItemsForeignKey() {
+  const fks = await fetchAll('PRAGMA foreign_key_list(service_items)');
   if (fks.length === 0) return;
 
-  const hasBrokenReference = fks.some((fk) => {
-    const target = db
-      .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?")
-      .get(fk.table);
-    return !target;
-  });
-  if (!hasBrokenReference) return;
+  const checks = await Promise.all(
+    fks.map((fk) =>
+      fetchOne("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?", [fk.table])
+    )
+  );
+  if (!checks.some((target) => !target)) return;
 
-  const existingColumns = db
-    .prepare('PRAGMA table_info(service_items)')
-    .all()
-    .map((col) => col.name);
+  const existingColumns = (await fetchAll('PRAGMA table_info(service_items)')).map(
+    (col) => col.name
+  );
   const copyColumns = ['id', 'order_id', 'nama_item', 'harga', 'qty', 'sparepart_id'].filter(
     (column) => existingColumns.includes(column)
   );
   const columnList = copyColumns.join(', ');
   const legacyTable = 'service_items_fk_repair';
 
-  db.pragma('foreign_keys = OFF');
-  try {
-    db.exec('BEGIN');
-    db.exec(`ALTER TABLE service_items RENAME TO ${legacyTable}`);
-    db.exec(`
-      CREATE TABLE service_items (
-        id           INTEGER PRIMARY KEY AUTOINCREMENT,
-        order_id     INTEGER NOT NULL,
-        nama_item    TEXT NOT NULL,
-        harga        INTEGER NOT NULL,
-        qty          INTEGER NOT NULL DEFAULT 1,
-        sparepart_id INTEGER,
-        CONSTRAINT fk_items_order
-          FOREIGN KEY (order_id) REFERENCES service_orders(id)
-          ON DELETE CASCADE
-          ON UPDATE CASCADE
-      );
-    `);
-    db.exec(
-      `INSERT INTO service_items (${columnList})
-       SELECT ${columnList} FROM ${legacyTable}`
-    );
-    db.exec(`DROP TABLE ${legacyTable}`);
-    db.exec('COMMIT');
-    console.log('Relasi foreign key service_items diperbaiki.');
-  } catch (err) {
+  await withDbLock(async () => {
+    await safePragma('foreign_keys = OFF');
+    const tx = await client.transaction('write');
     try {
-      db.exec('ROLLBACK');
-    } catch (rollbackErr) {
-      /* abaikan rollback yang gagal */
+      await tx.execute({ sql: `ALTER TABLE service_items RENAME TO ${legacyTable}` });
+      await tx.execute({
+        sql: `
+          CREATE TABLE service_items (
+            id           INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id     INTEGER NOT NULL,
+            nama_item    TEXT NOT NULL,
+            harga        INTEGER NOT NULL,
+            qty          INTEGER NOT NULL DEFAULT 1,
+            sparepart_id INTEGER,
+            CONSTRAINT fk_items_order
+              FOREIGN KEY (order_id) REFERENCES service_orders(id)
+              ON DELETE CASCADE
+              ON UPDATE CASCADE
+          );
+        `,
+      });
+      await tx.execute({
+        sql: `INSERT INTO service_items (${columnList})
+              SELECT ${columnList} FROM ${legacyTable}`,
+      });
+      await tx.execute({ sql: `DROP TABLE ${legacyTable}` });
+      await tx.commit();
+      console.log('Relasi foreign key service_items diperbaiki.');
+    } catch (err) {
+      await tx.rollback().catch(() => {});
+      throw err;
+    } finally {
+      await safePragma('foreign_keys = ON');
     }
-    throw err;
-  } finally {
-    db.pragma('foreign_keys = ON');
-  }
+  });
 }
 
 async function initDatabase() {
@@ -472,54 +541,56 @@ async function initDatabase() {
   const ddlSql = markerIndex === -1 ? schemaSql : schemaSql.slice(0, markerIndex);
   const sampleDataSql = markerIndex === -1 ? '' : schemaSql.slice(markerIndex);
 
-  const wasFreshDatabase = !db
-    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'service_orders'")
-    .get();
+  const existingOrdersTable = await fetchOne(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'service_orders'"
+  );
+  const wasFreshDatabase = !existingOrdersTable;
 
   if (ddlSql) {
     // Database lama bisa saja belum punya kolom booking sehingga index pada
     // database.sql gagal dibuat. Abaikan dulu, kolom akan ditambahkan di bawah
     // lalu skema dijalankan ulang.
     try {
-      db.exec(ddlSql);
+      await runScript(ddlSql);
     } catch (err) {
       console.warn('Skema awal belum lengkap, melanjutkan migrasi:', err.message);
     }
   }
 
   // Kompatibilitas untuk file database lama yang belum punya kolom baru.
-  ensureColumns('service_orders', {
+  await ensureColumns('service_orders', {
     booking_date: 'TEXT',
     tanggal_booking: 'TEXT',
     jam_booking: 'TEXT',
     batas_kedatangan: 'TEXT',
     catatan_status: 'TEXT',
   });
-  ensureColumns('service_items', {
+  await ensureColumns('service_items', {
     sparepart_id: 'INTEGER',
     qty: 'INTEGER NOT NULL DEFAULT 1',
   });
 
   // Pulihkan relasi foreign key service_items bila database lama sempat rusak.
-  repairServiceItemsForeignKey();
+  await repairServiceItemsForeignKey();
 
   // Izinkan status "Dibatalkan" pada database lama.
-  migrateServiceOrdersStatusCheck();
+  await migrateServiceOrdersStatusCheck();
 
   // Pastikan index & trigger tetap ada setelah tabel dibangun ulang.
   if (ddlSql) {
-    db.exec(ddlSql);
+    await runScript(ddlSql);
   }
 
-  // Seed data contoh HANYA jika database benar-benar baru / tabel kosong.
+  // Seed data contoh HANYA pada database yang benar-benar baru, agar data yang
+  // sudah ada (atau sengaja dihapus) di Turso tidak pernah muncul lagi.
   const [orderCount] = await pool.query('SELECT COUNT(*) AS total FROM service_orders');
-  if ((wasFreshDatabase || Number(orderCount[0].total) === 0) && sampleDataSql) {
-    db.exec(sampleDataSql);
-    console.log('[DB] Seed data contoh awal dijalankan (tabel service_orders kosong).');
+  if (wasFreshDatabase && Number(orderCount[0].total) === 0 && sampleDataSql) {
+    await runScript(sampleDataSql);
+    console.log('[DB] Seed data contoh awal dijalankan (database baru).');
   }
 
   // Lengkapi data booking lama yang hanya punya booking_date.
-  db.exec(`
+  await runQuery(`
     UPDATE service_orders
     SET tanggal_booking = substr(replace(booking_date, 'T', ' '), 1, 10),
         jam_booking = substr(replace(booking_date, 'T', ' '), 12, 5)
@@ -528,7 +599,7 @@ async function initDatabase() {
       AND length(replace(booking_date, 'T', ' ')) >= 16
   `);
 
-  db.exec(`
+  await runQuery(`
     UPDATE service_orders
     SET batas_kedatangan = datetime(tanggal_booking || ' ' || jam_booking, '+10 minutes')
     WHERE (batas_kedatangan IS NULL OR batas_kedatangan = '')
@@ -585,8 +656,7 @@ function ensureDatabaseReady() {
 }
 
 // Tunggu inisialisasi skema + seed selesai sebelum melayani request API.
-// Penting di Vercel: file /tmp hilang saat cold start sehingga tabel/seed
-// harus dibuat ulang lebih dulu sebelum query pertama dijalankan.
+// Skema idempotent ini aman dijalankan pada setiap cold start Vercel.
 app.use('/api', async (req, res, next) => {
   try {
     await ensureDatabaseReady();
